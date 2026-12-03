@@ -15,9 +15,12 @@ import requests
 
 REPO = "/repos/riseproject-dev/gcc-precommit-ci"
 RUNNERS = REPO + "/actions/runners"
-NAME = "rise-precommit-regression-07"
+SLOT = os.environ.get("RISE_PRECOMMIT_SLOT", "07")
+NAME = f"rise-precommit-regression-{SLOT}"
+# Existing queued workflows already request this label.
+ROUTING_LABEL = "rise-precommit-regression-07"
 SERVICE = "rise-precommit-pilot.service"
-CONTAINER = "rise-precommit-07-pilot"
+CONTAINER = f"rise-precommit-{SLOT}-pilot"
 SECRET = "runner-jit-config"
 
 
@@ -99,7 +102,7 @@ def next_config():
         raise RuntimeError(f"Multiple registrations are named {NAME}")
     if matches:
         runner = matches[0]
-        if NAME not in {label["name"] for label in runner["labels"]}:
+        if not {NAME, ROUTING_LABEL} <= {label["name"] for label in runner["labels"]}:
             raise RuntimeError(f"The name {NAME} is in use by another registration")
         if runner["status"] != "offline" or runner["busy"] is not False:
             return None
@@ -113,7 +116,8 @@ def next_config():
         {
             "name": NAME,
             "runner_group_id": 1,
-            "labels": ["self-hosted", "Linux", "X64", NAME],
+            "labels": ["self-hosted", "Linux", "X64", NAME]
+            + ([ROUTING_LABEL] if ROUTING_LABEL != NAME else []),
             "work_folder": "/srv/work",
         },
     )
