@@ -1,5 +1,5 @@
 [Unit]
-Description=Replenish the RISE GCC pre-commit single-job runner on 07
+Description=Replenish the local RISE GCC pre-commit single-job runner
 Wants=network-online.target
 After=network-online.target
 

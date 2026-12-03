@@ -1,16 +1,15 @@
-# Pre-commit runner on 07
+# Pre-commit runners on the GCC build farm
 
-The host runs one rootless Podman pre-commit worker alongside the post-commit
-service. Each listener accepts one job. Its fresh container and workspace are
-removed on exit. The production runner name and routing label are both
-`rise-precommit-regression-07`. The pre-commit build workflow must request
-that label. The worker uses the pilot image, systemd user service and resource
-limits already installed on 07. Build jobs must use read-only repository
-permissions and publish their results through a separate trusted job.
+Hosts 04 and 07 each run one rootless Podman pre-commit worker. Their
+registrations are named `rise-precommit-regression-04` and
+`rise-precommit-regression-07`. Both accept the existing workflow routing
+label `rise-precommit-regression-07`. Each listener accepts one job, then
+Podman removes its container and workspace. Build jobs use read-only
+repository permissions and a separate hosted job publishes their results.
 
 ## Install the worker launcher
 
-Run these commands on 07 from the reviewed pre-commit repository checkout.
+Run these commands on the selected host from the reviewed pre-commit repository checkout.
 The pilot account must already have its runner image, resource limits and
 diagnostics directory. Install the Python host dependencies and enable its user
 manager at boot.
@@ -25,6 +24,11 @@ sudo -u rise-precommit-ci mkdir -p "$worker_home/.config/systemd/user"
 sudo install -o rise-precommit-ci -g rise-precommit-ci -m 0644 ops/precommit-runner/rise-precommit-pilot.service "$worker_home/.config/systemd/user/rise-precommit-pilot.service"
 sudo -Hu rise-precommit-ci env XDG_RUNTIME_DIR="/run/user/$worker_uid" systemctl --user daemon-reload
 ```
+
+On 04, set `RISE_PRECOMMIT_SLOT=04` in the controller's
+`/etc/rise-precommit-jit/app.conf` and set `Environment=RISE_PRECOMMIT_SLOT=04`
+under `[Service]` in a user-unit drop-in for `rise-precommit-pilot.service`.
+Reload the user manager after installing the drop-in. Host 07 uses the defaults.
 
 ## Start one worker from the operator machine
 

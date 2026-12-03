@@ -6,6 +6,11 @@ on:
     # https://stackoverflow.com/questions/59560214/github-action-works-on-push-but-not-scheduled
     - cron: 17 2 * * *
 
+# Read the saved checkpoint only after the preceding recovery has finished.
+concurrency:
+  group: precommit-downtime-recovery
+  cancel-in-progress: false
+
 permissions:
   actions: read
   contents: read
@@ -201,6 +206,9 @@ jobs:
     needs: [check_last_runner, fetch_patches, init-submodules]
     strategy:
       fail-fast: false
+      # Each patch fans out to three builds. Release the next patch only
+      # after those targets finish so live submissions can enter the queue.
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.fetch_patches.outputs.patch_targets) }}
     uses: ./.github/workflows/run-checks.yaml

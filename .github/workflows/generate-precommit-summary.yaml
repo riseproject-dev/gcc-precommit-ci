@@ -2,6 +2,10 @@ name: Generate-Summary
 
 on:
   workflow_call:
+    outputs:
+      complete:
+        description: Full testsuite evidence and successful reporting for this patch
+        value: ${{ jobs.generate-issues.outputs.complete }}
     inputs:
       patch_id:
         required: true
@@ -242,6 +246,8 @@ jobs:
       current_logs_artifact_id: ${{ steps.current.outputs.artifact-id }}
 
   generate-issues:
+    outputs:
+      complete: ${{ steps.verdict.outcome == 'success' && !contains(steps.verdict.outputs.labels, 'invalid') && steps.publish.outcome == 'success' }}
     if: ${{ !cancelled() && inputs.build_only != 'true' }}
     needs: [compare-artifacts]
     runs-on: ubuntu-24.04
@@ -417,6 +423,7 @@ jobs:
             })
 
       - name: Publish testsuite verdict
+        id: publish
         if: ${{ !cancelled() && github.workflow != 'Staging' && steps.test-report.outcome == 'success' && steps.verdict.outcome == 'success' }}
         env:
           STATE: ${{ steps.verdict.outputs.state }}

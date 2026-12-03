@@ -125,6 +125,20 @@ class ReplenishmentTests(unittest.TestCase):
             create.args[3]["labels"], ["self-hosted", "Linux", "X64", jit.NAME]
         )
 
+    def test_second_host_routes_existing_jobs_without_claiming_the_first_host(self):
+        second = "rise-precommit-regression-04"
+        first = {"name": jit.ROUTING_LABEL, "status": "online", "busy": True}
+        self.api.side_effect = [{"runners": [first]}, {"encoded_jit_config": CONFIG}]
+        with patch.object(jit, "NAME", second):
+            self.assertEqual(jit.next_config(), CONFIG)
+        get, create = self.api.call_args_list
+        self.assertEqual(get.args[1], f"{jit.RUNNERS}?name={second}")
+        self.assertEqual(create.args[3]["name"], second)
+        self.assertEqual(
+            create.args[3]["labels"],
+            ["self-hosted", "Linux", "X64", second, jit.ROUTING_LABEL],
+        )
+
     def test_registration_api_failure_prevents_changes_to_local_runner(self):
         self.command.side_effect = ["LoadState=loaded\nActiveState=inactive", ""]
         self.api.side_effect = RuntimeError("HTTP 503")

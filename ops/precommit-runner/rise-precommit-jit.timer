@@ -1,5 +1,5 @@
 [Unit]
-Description=Keep one ephemeral RISE GCC pre-commit runner ready on 07
+Description=Keep one ephemeral RISE GCC pre-commit runner ready on this host
 
 [Timer]
 OnBootSec=1min
