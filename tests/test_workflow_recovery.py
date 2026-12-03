@@ -289,6 +289,15 @@ class WorkflowRecoveryTests(unittest.TestCase):
             },
         )
 
+    def test_nightly_recovery_serializes_windows_and_admits_one_patch_at_a_time(self):
+        text = (WORKFLOWS / "downtime-runner.yaml").read_text()
+        top, jobs = text.split("\njobs:\n", 1)
+        self.assertIn("group: precommit-downtime-recovery", top)
+        self.assertIn("cancel-in-progress: false", top)
+        self.assertIn("max-parallel: 1", jobs.split("\n  patch_matrix:\n", 1)[1])
+        live = (WORKFLOWS / "patchworks.yaml").read_text()
+        self.assertNotIn("precommit-downtime-recovery", live)
+
     def test_recovery_checkpoint_advances_only_completed_windows(self):
         text = (WORKFLOWS / "downtime-runner.yaml").read_text()
         block = text.split("\n  checkpoint:\n", 1)[1]
