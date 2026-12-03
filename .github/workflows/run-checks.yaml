@@ -19,6 +19,12 @@ on:
         required: false
         type: string
 
+# Polling and downtime recovery can discover the same Patchwork revision.
+# Manual and staging runs get their own group, even for the same inputs.
+concurrency:
+  group: precommit-patch-${{ github.event_name == 'schedule' && github.workflow != 'Staging' && 'scheduled' || github.run_id }}-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ github.sha }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' }}
+  cancel-in-progress: false
+
 env:
   PRECOMMIT_REPOSITORY: ${{ github.repository }}
   PATCH_ID: ${{ inputs.patch_id }}
@@ -29,7 +35,29 @@ env:
           github.sha == vars.PATCHWORK_REPORTING_ENABLED)) && 'true' || 'false' }}
 
 jobs:
+  previous-comparison:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event_name == 'schedule' && github.workflow != 'Staging' && github.run_attempt == 1 }}
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      completed_run: ${{ steps.lookup.outputs.completed_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Look up a completed scheduled comparison
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.baseline_hash }}
+          TIP: ${{ inputs.tot_hash }}
+        run: python3 scripts/completed_comparison.py
+
   download_patches:
+    needs: [previous-comparison]
+    if: ${{ !cancelled() && (needs.previous-comparison.result == 'skipped' || (needs.previous-comparison.result == 'success' && needs.previous-comparison.outputs.completed_run == '')) }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -599,6 +627,30 @@ jobs:
       test_comment_id: ${{ needs.initialize-build-test-comments.outputs.test_comment_id }}
       additional_info: ${{ needs.create-issue.outputs.additional_info }}
     secrets: inherit
+
+  record-result:
+    name: Record scheduled result ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
+    needs: [lint, apply, initialize-build-test-comments, cmreg-linux-sh, creg-sh, summarize]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' && github.workflow != 'Staging' &&
+          needs.lint.result == 'success' && needs.apply.result == 'success' &&
+          needs.initialize-build-test-comments.result == 'success' &&
+          needs.cmreg-linux-sh.result == 'success' && needs.creg-sh.result == 'success' &&
+          (needs.apply.outputs.build_only == 'true' ||
+           (needs.summarize.result == 'success' && needs.summarize.outputs.complete == 'true')) }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Link the completed run
+        run: printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > result.txt
+      - name: Upload completion record
+        uses: actions/upload-artifact@v4
+        with:
+          name: completed-comparison-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
+          path: result.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
 
   link-staging-issue:
     needs: [download_patches, create-issue, apply, initialize-build-test-comments, cmreg-linux-sh, creg-sh, summarize]
