@@ -1,6 +1,7 @@
 name: Issue-Closer
 
 on:
+  workflow_dispatch:
   schedule:
     # Run nightly at 2:17
     # https://stackoverflow.com/questions/59560214/github-action-works-on-push-but-not-scheduled
@@ -16,6 +17,7 @@ jobs:
       run:
         working-directory: riscv-gnu-toolchain
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:
@@ -39,6 +41,9 @@ jobs:
         run: |
           sudo apt install zip -y
 
-      - name: Close issues
-        run: |
-          python scripts/close_old_issues.py -token ${{ secrets.GITHUB_TOKEN }} -repo "${PRECOMMIT_REPOSITORY}"
+      - name: Review or archive completed patch reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/close_old_issues.py -repo "$PRECOMMIT_REPOSITORY"
+          ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}

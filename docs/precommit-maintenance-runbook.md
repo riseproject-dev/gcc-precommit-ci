@@ -62,6 +62,12 @@ as passing tests.
 
 ## Failure Triage
 
+Run **Issue-Closer** manually to preview the issue numbers selected for archival.
+The nightly run archives bot-created patch reports at least seven days old once
+the recorded Actions run has finished and Patchwork marks the patch committed
+or superseded. Assigned or locked reports, reports with human comments, and
+those labeled `new-regressions`, `staging` or `bisect` stay open for triage.
+
 Read the testsuite comment and its linked comparison evidence before assigning
 a failure to the patch. The Patchwork `test` check uses the following outcomes.
 
