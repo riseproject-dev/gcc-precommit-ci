@@ -83,6 +83,55 @@ def evaluate(expression, values, workspace=None, cancelled=False):
 
 
 class WorkflowRecoveryTests(unittest.TestCase):
+    def test_replays_skip_only_the_scheduled_lookup_step(self):
+        path = WORKFLOWS / "run-checks.yaml"
+        previous, rest = path.read_text().split("\n  download_patches:\n", 1)
+        previous = previous.split("\n  previous-comparison:\n", 1)[1]
+        self.assertNotIn("if:", previous.split("steps:", 1)[0])
+        lookup = condition(named_step(path, "Look up a completed scheduled comparison"))
+        for event, workflow, attempt, expected in (
+            ("schedule", "Patchworks", 1, True),
+            ("schedule", "Patchworks", 2, False),
+            ("workflow_dispatch", "Patchworks", 1, False),
+            ("pull_request", "Staging", 1, False),
+            ("schedule", "Staging", 1, False),
+        ):
+            values = {
+                "github.event_name": event,
+                "github.workflow": workflow,
+                "github.run_attempt": attempt,
+            }
+            with self.subTest(**values):
+                self.assertEqual(evaluate(lookup, values), expected)
+        download = condition(rest.split("\n  create-issue:", 1)[0])
+        for previous_result, run, expected in (
+            ("success", "", True),
+            ("success", "123", False),
+            ("failure", "", False),
+        ):
+            values = {
+                "needs.previous-comparison.result": previous_result,
+                "needs.previous-comparison.outputs.completed_run": run,
+            }
+            self.assertEqual(evaluate(download, values), expected)
+
+    def test_staging_link_requires_both_issues(self):
+        job = (
+            (WORKFLOWS / "run-checks.yaml")
+            .read_text()
+            .split("\n  link-staging-issue:\n", 1)[1]
+        )
+        values = {
+            "inputs.original_patch_issue_num": "10",
+            "needs.create-issue.result": "success",
+            "needs.create-issue.outputs.issue_num": "20",
+        }
+        self.assertTrue(evaluate(condition(job), values))
+        self.assertFalse(evaluate(condition(job), values, cancelled=True))
+        for field in values:
+            with self.subTest(field=field):
+                self.assertFalse(evaluate(condition(job), {**values, field: ""}))
+
     def test_lint_distinguishes_style_findings_from_checker_errors(self):
         command = shell_body(named_step(WORKFLOWS / "lint.yaml", "Lint patch"))
         header = "=== ERROR type #1: trailing whitespace (1 error(s)) ==="
