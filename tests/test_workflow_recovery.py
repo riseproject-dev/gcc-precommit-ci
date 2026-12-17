@@ -83,6 +83,155 @@ def evaluate(expression, values, workspace=None, cancelled=False):
 
 
 class WorkflowRecoveryTests(unittest.TestCase):
+    def test_replays_skip_only_the_scheduled_lookup_step(self):
+        path = WORKFLOWS / "run-checks.yaml"
+        previous, rest = path.read_text().split("\n  download_patches:\n", 1)
+        previous = previous.split("\n  previous-comparison:\n", 1)[1]
+        self.assertNotIn("if:", previous.split("steps:", 1)[0])
+        lookup = condition(named_step(path, "Look up a completed scheduled comparison"))
+        for event, workflow, attempt, expected in (
+            ("schedule", "Patchworks", 1, True),
+            ("schedule", "Patchworks", 2, False),
+            ("workflow_dispatch", "Patchworks", 1, False),
+            ("pull_request", "Staging", 1, False),
+            ("schedule", "Staging", 1, False),
+        ):
+            values = {
+                "github.event_name": event,
+                "github.workflow": workflow,
+                "github.run_attempt": attempt,
+            }
+            with self.subTest(**values):
+                self.assertEqual(evaluate(lookup, values), expected)
+        download = condition(rest.split("\n  create-issue:", 1)[0])
+        for previous_result, run, expected in (
+            ("success", "", True),
+            ("success", "123", False),
+            ("failure", "", False),
+        ):
+            values = {
+                "needs.previous-comparison.result": previous_result,
+                "needs.previous-comparison.outputs.completed_run": run,
+            }
+            self.assertEqual(evaluate(download, values), expected)
+
+    def test_staging_link_requires_both_issues(self):
+        job = (
+            (WORKFLOWS / "run-checks.yaml")
+            .read_text()
+            .split("\n  link-staging-issue:\n", 1)[1]
+        )
+        values = {
+            "inputs.original_patch_issue_num": "10",
+            "needs.create-issue.result": "success",
+            "needs.create-issue.outputs.issue_num": "20",
+        }
+        self.assertTrue(evaluate(condition(job), values))
+        self.assertFalse(evaluate(condition(job), values, cancelled=True))
+        for field in values:
+            with self.subTest(field=field):
+                self.assertFalse(evaluate(condition(job), {**values, field: ""}))
+
+    def test_lint_distinguishes_style_findings_from_checker_errors(self):
+        command = shell_body(named_step(WORKFLOWS / "lint.yaml", "Lint patch"))
+        header = "=== ERROR type #1: trailing whitespace (1 error(s)) ==="
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "riscv-gnu-toolchain"
+            patches = work / "patches"
+            patches.mkdir(parents=True)
+            checker = root / "gcc-lint-tools/contrib/check_GNU_style.py"
+            checker.parent.mkdir(parents=True)
+            output = root / "output"
+            patch = patches / "0010-patch.patch"
+            for case, code, expected in (
+                ("missing", "", None),
+                ("empty", "", None),
+                ("clean", "", "false"),
+                ("findings", f"print({header!r})\nsys.exit(1)", "true"),
+                ("legacy findings", f"print({header!r})", "true"),
+                ("no diagnostics", "sys.exit(1)", None),
+                ("bad input", "raise ValueError('malformed patch')", None),
+                ("partial report", f"print({header!r})\nraise ValueError()", None),
+                ("other failure", f"print({header!r})\nsys.exit(2)", None),
+            ):
+                with self.subTest(case=case):
+                    if case != "missing":
+                        (patches / "0009-patch.patch").write_text("earlier")
+                        patch.write_text("" if case == "empty" else "last")
+                    checker.write_text(
+                        "import sys\nassert sys.argv[1] == 'patches/0010-patch.patch'\n"
+                        + code
+                    )
+                    output.write_text("")
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", command],
+                        cwd=work,
+                        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                        capture_output=True,
+                        text=True,
+                    )
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(output.read_text(), "")
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(
+                            output.read_text(), f"lint_failed={expected}\n"
+                        )
+
+    def test_lint_replaces_only_pending_comments_and_finishes_started_checks(self):
+        path = WORKFLOWS / "lint.yaml"
+        fallback = named_step(path, "Replace pending comment on lint error")
+        self.assertIn("comment-id: ${{ inputs.lint_comment_id }}", fallback)
+        self.assertIn("edit-mode: replace", fallback)
+        final = named_step(path, "Report final lint status")
+        values = {
+            "github.workflow": "Patchworks",
+            "steps.lint-start.outcome": "success",
+        }
+        self.assertTrue(evaluate(condition(final), values))
+        self.assertFalse(evaluate(condition(final), values, cancelled=True))
+        for key, value in (
+            ("github.workflow", "Staging"),
+            ("steps.lint-start.outcome", "skipped"),
+        ):
+            self.assertFalse(evaluate(condition(final), {**values, key: value}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            reporter = Path(directory) / "scripts/post_check_to_patchworks.py"
+            reporter.parent.mkdir()
+            reporter.write_text(
+                "import sys\nprint(sys.argv[sys.argv.index('-state') + 1])\n"
+            )
+            for passed, warned, state in (
+                ("success", "skipped", "success"),
+                ("skipped", "success", "warning"),
+                ("skipped", "skipped", "fail"),
+                ("skipped", "failure", "fail"),
+            ):
+                with self.subTest(state=state):
+                    # A later step can fail after the result was published.
+                    outcomes = {
+                        "failure()": True,
+                        "steps.lint-pass.outcome": passed,
+                        "steps.lint-fail.outcome": warned,
+                    }
+                    self.assertEqual(
+                        evaluate(condition(fallback), outcomes), state == "fail"
+                    )
+                    result = subprocess.check_output(
+                        ["bash", "-e", "-c", shell_body(final)],
+                        cwd=directory,
+                        env={
+                            **os.environ,
+                            "PASS_COMMENT": passed,
+                            "WARNING_COMMENT": warned,
+                        },
+                        text=True,
+                    )
+                    self.assertEqual(result.strip(), state)
+
     def test_reporting_can_be_bound_to_a_reviewed_dispatch(self):
         sha = "1" * 40
         modes = (
