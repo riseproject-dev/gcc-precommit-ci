@@ -2,9 +2,8 @@ name: Downtime-Runner
 
 on:
   schedule:
-    # Run nightly at 2:17
-    # https://stackoverflow.com/questions/59560214/github-action-works-on-push-but-not-scheduled
-    - cron: 17 2 * * *
+    # Empty windows finish quickly. A busy window keeps the global lock.
+    - cron: '17 2,8,14,20 * * *'
 
 # Read the saved checkpoint only after the preceding recovery has finished.
 concurrency:
@@ -23,72 +22,22 @@ env:
 jobs:
   check_last_runner:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: riscv-gnu-toolchain
+    outputs:
+      start_date: ${{ steps.window.outputs.start_date }}
+      end_date: ${{ steps.window.outputs.end_date }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup env
-        uses: ./.github/actions/common/setup-env
         with:
-          free_up_space: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Python dependencies
-        run: |
-          pip install -r ../requirements.txt --break-system-packages
-
-      - name: Install dependencies
-        run: |
-          sudo apt install zip -y
-
-
-      - name: Download last successful run artifact
-        run: |
-          mkdir result
-          mkdir temp
-          python ./scripts/download_artifact.py -name "downtime_runner_success" -repo "${PRECOMMIT_REPOSITORY}" -token ${{ secrets.GITHUB_TOKEN }} -outdir result || true
-          ls result
-
-      - name: Check if artifact was found
-        id: continue
-        run: |
-          if ( test -f result/end_date.txt ); then
-            START_DATE=$(cat result/end_date.txt)
-            echo "start_date=$START_DATE" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Build success artifact
-        if: ${{ steps.continue.outputs.start_date == '' }}
-        run: |
-          TZ=UTC date -d "$(date -d 'yesterday' '+%Y-%m-%d')" "+%Y-%m-%dT%H:%M:%S" > yesterday_date.txt
-          YESTERDAY=$(cat yesterday_date.txt)
-          # Get yestderay noon
-          TZ=UTC date -d "@$((($(TZ=UTC date -d $YESTERDAY +%s) + 43200)))" '+%Y-%m-%dT%H:%M:%S' > end_date.txt
-
-      - name: Upload success artifact
-        if: ${{ steps.continue.outputs.start_date == '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: downtime_runner_success
-          path: |
-            riscv-gnu-toolchain/end_date.txt
-          retention-days: 90
-
-    outputs:
-      start_date: ${{ steps.continue.outputs.start_date }}
+          persist-credentials: false
+      - name: Select the next recovery window
+        id: window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/recovery.py window
 
   fetch_patches:
     needs: [check_last_runner]
     runs-on: ubuntu-24.04
-    concurrency:
-      group: precommit-patchwork-fetch-${{ github.repository }}
-      cancel-in-progress: false
     if: ${{ needs.check_last_runner.outputs.start_date != '' }}
     defaults:
       run:
@@ -110,27 +59,11 @@ jobs:
         run: |
           pip install -r ../requirements.txt --break-system-packages
 
-      - name: Install dependencies
-        run: |
-          sudo apt install zip -y
-
-      - name: Get Timestamps
-        id: timestamps
-        run: |
-          TZ=UTC date -d "$(date -d 'yesterday' '+%Y-%m-%d')" "+%Y-%m-%dT%H:%M:%S" > yesterday_date.txt
-          YESTERDAY=$(cat yesterday_date.txt)
-          # Get yesterday noon
-          TZ=UTC date -d "@$((($(TZ=UTC date -d $YESTERDAY +%s) + 43200)))" '+%Y-%m-%dT%H:%M:%S' > end_date.txt
-          echo ${{ needs.check_last_runner.outputs.start_date }} > start_date.txt
-
-          echo "timestamps"
-          echo "start time: $(cat start_date.txt)"
-          echo "end time: $(cat end_date.txt)"
-          echo "end_date=$(cat end_date.txt)" >> "$GITHUB_OUTPUT"
-
       - name: Perform patch checks
-        run: |
-          python scripts/check_patch_checks.py -start $(cat start_date.txt) -end $(cat end_date.txt)
+        env:
+          START: ${{ needs.check_last_runner.outputs.start_date }}
+          END: ${{ needs.check_last_runner.outputs.end_date }}
+        run: python scripts/check_patch_checks.py -start "$START" -end "$END"
 
       - name: Get list of new patches
         run: |
@@ -142,13 +75,9 @@ jobs:
 
       - name: List patch artifacts
         id: list_patches
-        run: |
-          if [ -f ./artifact_names.txt ]; then
-            PATCHLIST=$(python ../scripts/patch_matrix.py)
-          else
-            export PATCHLIST='[]'
-          fi
-          echo "patch_list=$PATCHLIST" >> $GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ../scripts/recovery.py matrix
 
       - name: Upload patch urls
         if: ${{ steps.list_patches.outputs.patch_list != '[]' }}
@@ -170,7 +99,7 @@ jobs:
 
     outputs:
       patch_targets: ${{ steps.list_patches.outputs.patch_list }}
-      end_date: ${{ steps.timestamps.outputs.end_date }}
+      end_date: ${{ needs.check_last_runner.outputs.end_date }}
 
   init-submodules:
     needs: [check_last_runner, fetch_patches]
