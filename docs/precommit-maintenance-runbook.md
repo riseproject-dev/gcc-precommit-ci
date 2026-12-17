@@ -10,7 +10,7 @@ the result back to Patchwork.
 Review the most recent `Patchworks` workflow on every on-call pass:
 
 1. Confirm every relevant patch in the polling interval produced a patch
-   artifact and a RISE issue. The nightly `Downtime-Runner` is a recovery path,
+   artifact and a RISE issue. The scheduled `Downtime-Runner` is a recovery path,
    not a substitute for checking the queue.
 2. For a patch that was not tested, dispatch `Patchworks` manually with its
    Patchwork patch ID. Record the manual run URL on any incident issue.
@@ -26,6 +26,26 @@ changes a RISC-V target path. Polling, staging, manual patch IDs and downtime
 recovery apply the same rule. A generic patch earlier in the same series may
 be applied as a prerequisite. Only qualifying patches receive their own build
 and Patchwork checks. Out-of-scope IDs produce an empty build queue.
+
+## Catching up after downtime
+
+Each live poll admits up to two patches at a time. Each patch can run all three
+builds concurrently. Independent polls can share the pool during a long series.
+
+`Downtime-Runner` checks every six hours. It processes at most one UTC day
+per run up to yesterday at noon. A fresh installation starts one day before
+that cutoff. The last successful `downtime_runner_success` artifact holds
+the next start time. Check the window and the final `checkpoint` job when a
+scan stalls. A failed download, cancelled run or failed matrix leaves the
+old checkpoint in place. After a fix, the next scheduled scan retries it.
+
+In shadow mode the recovery scan checks for a successful hosted result or
+a reported failure to apply to both GCC revisions. The same Patchwork ID
+can have an older baseline or workflow revision. This check only answers
+whether the patch was handled. Live polling still matches the exact comparison.
+An artifact alone, an in-progress job or a Staging run cannot satisfy recovery.
+With scheduled publication enabled, missing Patchwork checks still need
+recovery. Manual runs and explicit reruns remain available.
 
 ## Shadow And Production Modes
 
@@ -98,7 +118,7 @@ issue/comment IDs, and run artifacts. If those artifacts have expired, dispatch
 standalone dispatch did not supply the issue/comment IDs or source-run context
 required to publish a safe report.
 
-The nightly recovery checkpoint advances only after a successful scan with no
+The recovery checkpoint advances only after a successful scan with no
 patches, or after every recovered patch finishes successfully. Failed or
 cancelled processing retains the previous checkpoint for the next scan. A red
 recovery run therefore needs attention even if some patch issues look complete.

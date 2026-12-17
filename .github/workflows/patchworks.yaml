@@ -161,6 +161,9 @@ jobs:
     needs: [fetch_patches, init-submodules]
     strategy:
       fail-fast: false
+      # Two patches can fill all four native runners without queuing the
+      # three builds of every prefix ahead of the next poll.
+      max-parallel: 2
       matrix:
         include: ${{ fromJSON(needs.fetch_patches.outputs.patch_targets) }}
     uses: ./.github/workflows/run-checks.yaml
