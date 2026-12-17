@@ -69,9 +69,12 @@ jobs:
           pip3 install termcolor unidiff
 
       - name: Report start linter
+        id: lint-start
         if: ${{ github.workflow != 'Staging' }}
+        env:
+          PATCHWORK_TOKEN: ${{ secrets.PATCHWORK_API }}
         run: |
-          python scripts/post_check_to_patchworks.py -event ${{ github.event_name }} -repo "${PRECOMMIT_REPOSITORY}" -pid "$PATCH_ID"  -desc 'Lint starting' -iid '${{ inputs.issue_num }}#issuecomment-${{ inputs.lint_comment_id }}' -state 'pending' -context 'lint' -token '${{ secrets.PATCHWORK_API }}'
+          python scripts/post_check_to_patchworks.py -event "$GITHUB_EVENT_NAME" -repo "$PRECOMMIT_REPOSITORY" -pid "$PATCH_ID" -desc 'Lint starting' -iid '${{ inputs.issue_num }}#issuecomment-${{ inputs.lint_comment_id }}' -state pending -context lint -token "$PATCHWORK_TOKEN"
 
       # Only lint the last patch in the series since that's where the warning will be displayed
       - name: Lint patch
@@ -80,18 +83,35 @@ jobs:
           # download_patches.sh numbers mboxes in series order.
           shopt -s nullglob
           patches=(patches/*-patch.patch)
-          ((${#patches[@]} > 0))
-          python ../gcc-lint-tools/contrib/check_GNU_style.py "${patches[-1]}" > lint_results.txt 2>&1
-          if (($(cat lint_results.txt | wc -l) > 0)); then
-            echo "lint_failed=true" >> $GITHUB_OUTPUT
+          if ((${#patches[@]} == 0)) || [[ ! -s "${patches[-1]}" ]]; then
+            echo "Missing or empty patch for lint" >&2
+            exit 1
+          fi
+
+          # check_GNU_style.py exits 1 for style findings. A Python exception
+          # can also exit 1, so require the checker's normal diagnostic header.
+          status=0
+          python ../gcc-lint-tools/contrib/check_GNU_style.py "${patches[-1]}" \
+            > lint_results.txt 2> lint_stderr.txt || status=$?
+          if [[ -s lint_stderr.txt ]]; then
+            sed 's/^/lint: /' lint_stderr.txt >&2
+            exit 1
+          fi
+          if [[ $status == 0 && ! -s lint_results.txt ]]; then
+            echo "lint_failed=false" >> "$GITHUB_OUTPUT"
+          elif ((status <= 1)) && grep -q '^=== ERROR type #1: ' lint_results.txt; then
+            echo "lint_failed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "lint_failed=false" >> $GITHUB_OUTPUT
+            echo "Unexpected GCC lint result (exit $status)" >&2
+            exit 1
           fi
 
       - name: Create linter report
         if: ${{ steps.lint.outputs.lint_failed == 'true' }}
+        env:
+          PATCH_NAME: ${{ inputs.patch_name }}
         run: |
-          python ./scripts/generate_linter_fail_report.py --linter-log lint_results.txt --patch-name ${{ inputs.patch_name }}
+          python ./scripts/generate_linter_fail_report.py --linter-log lint_results.txt --patch-name "$PATCH_NAME"
 
       - name: Build lint failed comment report # reduce the number of lines in final comment so github always creates comment
         if: ${{ steps.lint.outputs.lint_failed == 'true' }}
@@ -125,11 +145,6 @@ jobs:
               labels: ['linter-failure']
             })
 
-      - name: Report linter warning
-        if: ${{ steps.lint.outputs.lint_failed == 'true' && github.workflow != 'Staging' }}
-        run: |
-          python scripts/post_check_to_patchworks.py -event ${{ github.event_name }} -repo "${PRECOMMIT_REPOSITORY}" -pid "$PATCH_ID"  -desc 'Lint failed' -iid '${{ inputs.issue_num }}#issuecomment-${{ inputs.lint_comment_id }}' -state 'warning' -context 'lint' -token '${{ secrets.PATCHWORK_API }}'
-
       - name: Make lint passed comment
         if: ${{ steps.lint.outputs.lint_failed == 'false' }}
         run: |
@@ -147,7 +162,31 @@ jobs:
           body-path: riscv-gnu-toolchain/lint_passed.md
           edit-mode: replace
 
-      - name: Report linter success
-        if: ${{ steps.lint.outputs.lint_failed == 'false' && github.workflow != 'Staging' }}
+      - name: Replace pending comment on lint error
+        if: ${{ failure() && steps.lint-pass.outcome != 'success' && steps.lint-fail.outcome != 'success' }}
+        uses: peter-evans/create-or-update-comment@v4
+        with:
+          comment-id: ${{ inputs.lint_comment_id }}
+          edit-mode: replace
+          body: |
+            ## Lint Status
+            CI could not complete the lint check. See the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+      - name: Report final lint status
+        if: ${{ !cancelled() && github.workflow != 'Staging' && steps.lint-start.outcome == 'success' }}
+        env:
+          PATCHWORK_TOKEN: ${{ secrets.PATCHWORK_API }}
+          PASS_COMMENT: ${{ steps.lint-pass.outcome }}
+          WARNING_COMMENT: ${{ steps.lint-fail.outcome }}
         run: |
-          python scripts/post_check_to_patchworks.py -event ${{ github.event_name }} -repo "${PRECOMMIT_REPOSITORY}" -pid "$PATCH_ID"  -desc 'Lint passed' -iid '${{ inputs.issue_num }}#issuecomment-${{ inputs.lint_comment_id }}' -state 'success' -context 'lint' -token '${{ secrets.PATCHWORK_API }}'
+          if [[ "$PASS_COMMENT" == success ]]; then
+            state=success
+            description="Lint passed"
+          elif [[ "$WARNING_COMMENT" == success ]]; then
+            state=warning
+            description="Lint warnings"
+          else
+            state=fail
+            description="CI could not complete lint"
+          fi
+          python scripts/post_check_to_patchworks.py -event "$GITHUB_EVENT_NAME" -repo "$PRECOMMIT_REPOSITORY" -pid "$PATCH_ID" -desc "$description" -iid '${{ inputs.issue_num }}#issuecomment-${{ inputs.lint_comment_id }}' -state "$state" -context lint -token "$PATCHWORK_TOKEN"
