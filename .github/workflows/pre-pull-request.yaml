@@ -37,28 +37,48 @@ jobs:
         run: |
           python -m unittest discover -s tests -v
 
-      - name: Create a source-cache fixture
+      - name: Run pre-commit
+        uses: pre-commit/action@v3.0.1
+
+      - name: Create a source snapshot and one patch
+        id: fixture
         run: |
           mkdir -p "$RUNNER_TEMP/restore-input"
           cd "$RUNNER_TEMP/restore-input"
-          echo 'RISE CI source-cache test' > source.txt
-          zip -q cache.zip source.txt
+          mkdir binutils dejagnu gdb glibc newlib qemu
+          git init -q gcc
+          git -C gcc config user.name "CI fixture"
+          git -C gcc config user.email "ci@example.org"
+          echo original > gcc/source.txt
+          git -C gcc add source.txt
+          git -C gcc commit -qm "Base for attempt $GITHUB_RUN_ATTEMPT"
+          base=$(git -C gcc rev-parse HEAD)
+          BASELINE="$base" TIP="$base" bash "$GITHUB_WORKSPACE/scripts/source_snapshot.sh" archive
+          echo patched > gcc/source.txt
+          git -C gcc commit -qam "Patch"
+          BASE="$base" bash "$GITHUB_WORKSPACE/scripts/source_snapshot.sh" pack
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "patched=$(git -C gcc rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: restore-fixture-${{ github.run_attempt }}
+          name: gcc-sources-${{ steps.fixture.outputs.base }}
           path: ${{ runner.temp }}/restore-input/cache.zip
           retention-days: 1
 
-      - name: Restore the fixture through the Actions artifact API
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT: restore-fixture-${{ github.run_attempt }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/restore-output"
-          cd "$RUNNER_TEMP/restore-output"
-          bash "$GITHUB_WORKSPACE/scripts/download_source_cache.sh"
-          cmp cache.zip "$RUNNER_TEMP/restore-input/cache.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: applied-fixture-${{ steps.fixture.outputs.patched }}
+          path: ${{ runner.temp }}/restore-input/applied.pack
+          retention-days: 1
 
-      - name: Run pre-commit
-        uses: pre-commit/action@v3.0.1
+      - name: Restore both artifacts through the worker action
+        uses: ./.github/actions/restore-build-sources
+        with:
+          patch_id: fixture
+          baseline_hash: ${{ steps.fixture.outputs.base }}
+          base: ${{ steps.fixture.outputs.base }}
+          patched: ${{ steps.fixture.outputs.patched }}
+
+      - name: Check the restored patch
+        run: cmp riscv-gnu-toolchain/gcc/source.txt "$RUNNER_TEMP/restore-input/gcc/source.txt"

@@ -128,7 +128,6 @@ jobs:
       actions: read
       contents: read
     with:
-      patch_name: ${{ inputs.patch_name }}
       patch_id: ${{ inputs.patch_id }}
       mode: ${{ inputs.mode }}
       target: ${{ inputs.target }}

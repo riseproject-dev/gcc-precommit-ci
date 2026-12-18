@@ -1,0 +1,47 @@
+name: Restore build sources
+description: Restore this run's snapshots and the commits from the hosted apply job
+inputs:
+  patch_id:
+    description: Patchwork ID
+    required: true
+  baseline_hash:
+    description: Baseline used to name the shared source artifact
+    required: true
+  base:
+    description: Baseline for tests or trunk for a build-only comparison
+    required: true
+  patched:
+    description: Commit produced by the hosted apply job
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download the source snapshot
+      shell: bash
+      working-directory: riscv-gnu-toolchain
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_ARTIFACT: gcc-sources-${{ inputs.baseline_hash }}
+      run: bash ../scripts/download_source_cache.sh
+
+    - name: Restore the snapshot
+      shell: bash
+      working-directory: riscv-gnu-toolchain
+      run: |
+        unzip -q cache.zip
+        rm cache.zip
+
+    - name: Download applied commits
+      uses: actions/download-artifact@v4
+      with:
+        name: applied-${{ inputs.patch_id }}-${{ inputs.patched }}
+        path: ${{ runner.temp }}/applied
+
+    - name: Verify and check out the reported GCC commit
+      shell: bash
+      working-directory: riscv-gnu-toolchain
+      env:
+        BASE: ${{ inputs.base }}
+        PATCHED: ${{ inputs.patched }}
+      run: bash ../scripts/source_snapshot.sh checkout "$RUNNER_TEMP/applied/applied.pack"

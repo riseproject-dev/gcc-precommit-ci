@@ -414,10 +414,23 @@ jobs:
           if [ "${{ steps.apply-baseline.outputs.apply_baseline }}" == "true" ]; then
             git checkout ${{ inputs.baseline_hash }}
           fi
+          BASE=$(git rev-parse HEAD)
           git am ../patches/*.patch --whitespace=fix --3way --empty=drop
-          export PATCH_APPLIED_GCCHASH=$(git rev-parse HEAD)
-          echo $PATCH_APPLIED_GCCHASH
+          PATCH_APPLIED_GCCHASH=$(git rev-parse HEAD)
+          cd ..
+          BASE="$BASE" bash ../scripts/source_snapshot.sh pack
+          echo "Packed $BASE..$PATCH_APPLIED_GCCHASH"
           echo "patch_applied_gcchash=$PATCH_APPLIED_GCCHASH" >> $GITHUB_OUTPUT
+
+      - name: Share the exact applied commits with all build targets
+        if: ${{ steps.new-gcc-hash.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: applied-${{ inputs.patch_id }}-${{ steps.new-gcc-hash.outputs.patch_applied_gcchash }}
+          path: riscv-gnu-toolchain/applied.pack
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
 
     outputs:
       early_exit: ${{ steps.early-exit.outputs.early_exit }}
