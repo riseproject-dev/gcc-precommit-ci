@@ -12,6 +12,18 @@ Each listener accepts one job. Podman then removes its container and
 workspace. Build jobs use read-only repository permissions and a separate
 hosted job publishes their results.
 
+## Worker capacity
+
+The dedicated hosts have 48 logical CPUs and 184 GiB of RAM. Set
+`CPUQuota=4800%` and `MemoryMax=128G` on the worker account's systemd
+slice. The container allows 48 CPUs and 120 GiB. Use the same limits
+for the borrowed worker on 01. Keep its exclusive slot lock in place.
+
+Self-hosted compilation, tests and retries use `nproc`. Set the repository
+variable `RISE_MAX_JOBS` to a smaller positive integer to cap parallelism
+for new jobs, for example `32` to compare with earlier runs. Check the
+“Select build and test parallelism” step to see the actual value.
+
 ## Install the worker launcher
 
 Run these commands on the selected host from the reviewed pre-commit repository checkout.
@@ -38,7 +50,8 @@ Reload the user manager after installing the drop-in. Host 07 uses the defaults.
 
 ## Start one worker from the operator machine
 
-This works before a GitHub App is installed. For a controlled rollout, use
+This one-off worker takes normal builds only. The loan label requires the
+host broker and the automated launcher. For a controlled rollout, use
 the operator's existing GitHub login to issue a JIT for this repository and
 stream it to the host. Each additional build job needs a new listener. Run
 with a verified SSH host key for 07 and a drained pre-commit worker slot.

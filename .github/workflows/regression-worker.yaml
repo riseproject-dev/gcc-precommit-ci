@@ -42,6 +42,9 @@ permissions:
   actions: read
   contents: read
 
+env:
+  RISE_MAX_JOBS: ${{ vars.RISE_MAX_JOBS }}
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -214,7 +217,7 @@ jobs:
       - name: Build
         run: |
           cd build
-          make ${{ inputs.mode }} -j32
+          make ${{ inputs.mode }} -j"${RISE_MAKE_JOBS:?}"
 
       - name: Replace allowlist
         run: |
