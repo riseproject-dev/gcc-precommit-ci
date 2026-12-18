@@ -19,6 +19,8 @@ SLOT = os.environ.get("RISE_PRECOMMIT_SLOT", "07")
 NAME = f"rise-precommit-regression-{SLOT}"
 # Existing queued workflows already request this label.
 ROUTING_LABEL = "rise-precommit-regression-07"
+# Host 07's name doubles as the pool label, so reservations need a separate label.
+LOAN_LABEL = "rise-precommit-loan-07"
 SERVICE = "rise-precommit-pilot.service"
 CONTAINER = f"rise-precommit-{SLOT}-pilot"
 SECRET = "runner-jit-config"
@@ -117,7 +119,7 @@ def next_config():
             "name": NAME,
             "runner_group_id": 1,
             "labels": ["self-hosted", "Linux", "X64", NAME]
-            + ([ROUTING_LABEL] if ROUTING_LABEL != NAME else []),
+            + [LOAN_LABEL if NAME == ROUTING_LABEL else ROUTING_LABEL],
             "work_folder": "/srv/work",
         },
     )

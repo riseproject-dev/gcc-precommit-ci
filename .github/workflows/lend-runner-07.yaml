@@ -1,4 +1,4 @@
-name: Lend idle GCC runner 03
+name: Lend idle GCC runner 07
 
 on:
   schedule:
@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: gcc-runner-loan-03
+  group: gcc-runner-loan-07
   cancel-in-progress: false
 
 jobs:
   check:
-    if: github.repository == 'riseproject-dev/gcc-precommit-ci' && github.ref == 'refs/heads/main' && vars.RUNNER_LOAN_03_ENABLED == 'true'
+    if: github.repository == 'riseproject-dev/gcc-precommit-ci' && github.ref == 'refs/heads/main' && vars.RUNNER_LOAN_07_ENABLED == 'true'
     runs-on: ubuntu-24.04
     outputs:
       eligible: ${{ steps.queues.outputs.eligible }}
@@ -32,10 +32,10 @@ jobs:
         run: python3 ops/runner-loan/reverse.py reserve
 
   lend:
-    name: Reserve 03 for post-commit
+    name: Reserve 07 for post-commit
     needs: check
     if: needs.check.outputs.eligible == 'true'
-    runs-on: [self-hosted, linux, x64, rise-precommit-regression-03]
+    runs-on: [self-hosted, linux, x64, rise-precommit-loan-07]
     timeout-minutes: 1440
     permissions:
       actions: read
@@ -43,4 +43,4 @@ jobs:
       - name: Wait for the borrowed runner to finish one job
         env:
           GH_TOKEN: ${{ github.token }}
-        run: /usr/local/bin/rise-loan-03-client
+        run: /usr/local/bin/rise-loan-07-client

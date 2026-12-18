@@ -1,11 +1,16 @@
 # Pre-commit runners on the GCC build farm
 
-Hosts 04 and 07 each run one rootless Podman pre-commit worker. Their
-registrations are named `rise-precommit-regression-04` and
-`rise-precommit-regression-07`. Both accept the existing workflow routing
-label `rise-precommit-regression-07`. Each listener accepts one job, then
-Podman removes its container and workspace. Build jobs use read-only
-repository permissions and a separate hosted job publishes their results.
+Hosts 05 through 11 each run one rootless Podman worker. Each registration
+is named after its host, for example `rise-precommit-regression-05`.
+Every worker accepts the shared build label `rise-precommit-regression-07`.
+Only host 07 advertises `rise-precommit-loan-07` for the reservation in
+`lend-runner-07.yaml`. Never target a reservation using the shared label.
+The [post-commit setup](https://github.com/riseproject-dev/gcc-postcommit-ci/tree/main/ops/runner-loan)
+describes the corresponding socket, service and two worker drop-ins.
+
+Each listener accepts one job. Podman then removes its container and
+workspace. Build jobs use read-only repository permissions and a separate
+hosted job publishes their results.
 
 ## Install the worker launcher
 
@@ -25,8 +30,9 @@ sudo install -o rise-precommit-ci -g rise-precommit-ci -m 0644 ops/precommit-run
 sudo -Hu rise-precommit-ci env XDG_RUNTIME_DIR="/run/user/$worker_uid" systemctl --user daemon-reload
 ```
 
-On 04, set `RISE_PRECOMMIT_SLOT=04` in the controller's
-`/etc/rise-precommit-jit/app.conf` and set `Environment=RISE_PRECOMMIT_SLOT=04`
+Set the two-digit slot on both units. On 05, for example, set
+`RISE_PRECOMMIT_SLOT=05` in the controller's
+`/etc/rise-precommit-jit/app.conf` and set `Environment=RISE_PRECOMMIT_SLOT=05`
 under `[Service]` in a user-unit drop-in for `rise-precommit-pilot.service`.
 Reload the user manager after installing the drop-in. Host 07 uses the defaults.
 

@@ -2,3 +2,4 @@ self-hosted-runner:
   labels:
     - rise-gcc-ci
     - rise-precommit-regression-07
+    - rise-precommit-loan-07
