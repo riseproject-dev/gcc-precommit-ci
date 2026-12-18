@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from precommit_result import render
+from precommit_result import compact_evidence, render
 
 
 class ResultTests(unittest.TestCase):
@@ -35,6 +35,54 @@ class ResultTests(unittest.TestCase):
         state, _, labels = render(self.root, True, True, True)
         self.assertEqual(state, "success")
         self.assertEqual(labels, "resolved-regressions")
+
+    def test_identical_boards_preserve_multiplicity_and_raw_evidence(self):
+        rows = []
+        for arch in ("rv32gcv", "rv64gcv"):
+            for flag in ("-O2", "-O3"):
+                rows.append(
+                    f"- PASS → FAIL × 2 (1 timed out): linux {arch} lp64d, gcc <code>board-{arch}</code> <code>rvv.exp</code> <code>case.c {flag} scan</code>"
+                )
+            rows.append(f"- [baseline and candidate for {arch}](link-{arch})")
+        raw = "\n".join(
+            [
+                "### Incomplete test coverage",
+                "A missing board",
+                *rows,
+                "- For review, ERROR × 1",
+            ]
+        )
+        self.set_verdict(confirmed=8, unverified=1, complete=False)
+        source = self.root / "evidence/evidence.md"
+        source.write_text(raw)
+        state, _, labels = render(self.root, True, True, True)
+        self.assertEqual((state, labels), ("fail", "invalid,new-regressions"))
+        self.assertEqual(source.read_text(), raw)
+        body = (self.root / "comment.md").read_text()
+        self.assertIn("8 PASS → FAIL transitions (4 per board)", body)
+        self.assertEqual(body.count("- 2 × "), 2)
+        self.assertEqual(body.count("(1 timed out)"), 2)
+        for arch in ("rv32gcv", "rv64gcv"):
+            self.assertIn(f"link-{arch}", body)
+            self.assertIn(f"board-{arch}", body)
+        self.assertIn("A missing board", body)
+        self.assertIn("For review, ERROR × 1", body)
+
+    def test_only_identical_test_lists_are_compacted(self):
+        first = "- PASS → FAIL × 1: linux rv64gcv lp64d, gcc <code>board</code> <code>rvv.exp</code> <code>case.c -O2</code>"
+        second = first.replace("linux", "newlib")
+        raw = first + "\n" + second
+        self.assertEqual(compact_evidence(raw, 3), raw)
+        for other in (
+            second.replace("-O2", "-O3"),
+            second.replace("rvv.exp", "dg.exp"),
+            second.replace(", gcc ", ", g++ "),
+            second.replace("1:", "1 (1 timed out):"),
+            second.replace("× 1", "× 2"),
+            second.replace("× 1", "?"),
+        ):
+            body = first + "\n" + other
+            self.assertEqual(compact_evidence(body, 3 if "× 2" in other else 2), body)
 
     def test_unverified_observation_is_visible_and_warns(self):
         self.set_verdict(unverified=1)

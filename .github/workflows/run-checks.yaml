@@ -288,9 +288,8 @@ jobs:
           cd gcc
           git config user.name "GitHub Actions Bot"
           git config user.email "<>"
-          git am ../patches/*.patch --whitespace=fix -q --3way --empty=drop &> out_base || true
-          cat out_base
-          if [[ $(cat out_base | wc -l) != 0 ]]; then
+          if ! git am ../patches/*.patch --whitespace=fix -q --3way --empty=drop &> out_base; then
+            cat out_base
             git am --show-current-patch=diff
             echo "Failed to apply patch cleanly to baseline hash"
             echo "\`\`\`" >> out_base
@@ -302,16 +301,14 @@ jobs:
             echo "apply_baseline=true" >> $GITHUB_OUTPUT
             git log --oneline ${{ inputs.baseline_hash }}^..HEAD > git_log_bl.txt 2>&1
           fi
-        continue-on-error: true
 
       - name: Apply patches to tip of tree
         id: apply-tip-of-tree
         run: |
           cd gcc
           git reset --hard ${{ inputs.tot_hash }}
-          git am ../patches/*.patch --whitespace=fix -q --3way --empty=drop &> out_tot || true
-          cat out_tot
-          if [[ $(cat out_tot | wc -l) != 0 ]]; then
+          if ! git am ../patches/*.patch --whitespace=fix -q --3way --empty=drop &> out_tot; then
+            cat out_tot
             git am --show-current-patch=diff
             echo "Failed to apply patch cleanly to tip of tree"
             git am --show-current-patch=diff &>> out_tot
@@ -321,7 +318,6 @@ jobs:
             echo "apply_tot=true" >> $GITHUB_OUTPUT
             git log --oneline ${{ inputs.tot_hash }}^..HEAD > git_log_tot.txt 2>&1
           fi
-        continue-on-error: true
 
       - name: Set build only
         id: build-only
@@ -642,6 +638,27 @@ jobs:
       test_comment_id: ${{ needs.initialize-build-test-comments.outputs.test_comment_id }}
       additional_info: ${{ needs.create-issue.outputs.additional_info }}
     secrets: inherit
+
+  # A reported failure on both GCC revisions ends the run before any build.
+  # Keep its receipt distinct from a successful testsuite comparison.
+  record-apply-failure:
+    name: Record application failure ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
+    needs: [lint, apply]
+    if: >-
+      ${{ success() && github.event_name == 'schedule' && github.workflow != 'Staging' &&
+          needs.apply.outputs.apply_failure == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Link the reported failure
+        run: printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reported-apply-failure-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
+          path: result.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
 
   record-result:
     name: Record scheduled result ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}

@@ -32,6 +32,21 @@ and Patchwork checks. Out-of-scope IDs produce an empty build queue.
 Each live poll admits up to two patches at a time. Each patch can run all three
 builds concurrently. Independent polls can share the pool during a long series.
 
+After a failed Patchwork request, check the next scheduled poll's time range.
+It starts at the last successful `fetch_patches` job, rounded down to a quarter
+hour, and includes the usual 15-minute overlap. A long outage splits at noon
+UTC yesterday. Check the downtime scan for the earlier period.
+
+If a poll reuses a result, follow the run link in `previous-comparison`.
+The patch ID, baseline, trunk tip, workflow revision and publication mode
+must match. A `reported-apply-failure` artifact means both revisions rejected
+the patch and the hosted job reported it. No build ran. To retry the same
+inputs, use a manual dispatch or rerun the original workflow.
+
+For a large regression, the issue can list several boards together when the
+same checks fail with identical counts and timeout annotations. The verdict
+counts each transition. The comparison artifact retains every original row.
+
 `Downtime-Runner` checks every six hours. It processes at most one UTC day
 per run up to yesterday at noon. A fresh installation starts one day before
 that cutoff. The last successful `downtime_runner_success` artifact holds

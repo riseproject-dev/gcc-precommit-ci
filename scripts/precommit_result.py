@@ -3,6 +3,59 @@
 import json
 import os
 from pathlib import Path
+import re
+
+
+# The evidence artifact remains the complete, per-board record. Recognize only
+# the verified rows emitted by the pinned precommit_evidence.py formatter.
+TRANSITION = re.compile(
+    r"- PASS → FAIL × ([1-9][0-9]*)( \([0-9]+ timed out\))?: "
+    r"((?:linux|newlib) \w+ \w+, (gcc|g\+\+|gfortran) <code>[^<]+</code>) "
+    r"(<code>[^<]+</code> <code>[^<]+</code>)"
+)
+
+
+def compact_evidence(details, confirmed):
+    """Show an identical list of failures once with every affected board."""
+    lines = details.split("\n")
+    rows = {}
+    total = 0
+    for index, line in enumerate(lines):
+        if match := TRANSITION.fullmatch(line):
+            count, timeout, board, tool, check = match.groups()
+            total += int(count)
+            rows.setdefault((tool, board), []).append(
+                (index, (int(count), timeout or "", check))
+            )
+    if total != confirmed:
+        return details
+
+    groups = {}
+    for (tool, board), entries in rows.items():
+        key = tuple(item for _, item in entries)
+        groups.setdefault((tool, key), []).append(board)
+    for (tool, checks), boards in groups.items():
+        if len(boards) < 2:
+            continue
+        per_board = sum(n for n, _, _ in checks)
+        size = per_board * len(boards)
+        block = [
+            "",
+            f"### {size} PASS → FAIL transitions ({per_board} per board)",
+            "",
+            *(f"- {board}" for board in boards),
+            "",
+            "The same checks failed on each of these boards.",
+            "",
+            *(f"- {n} × {check}{note}" for n, note, check in checks),
+            "",
+        ]
+        for board in boards:
+            for index, _ in rows[tool, board]:
+                lines[index] = None
+        lines[rows[tool, boards[0]][0][0]] = "\n".join(block)
+    compact = "\n".join(line for line in lines if line is not None)
+    return compact if len(compact) < len(details) else details
 
 
 def read_evidence(directory):
@@ -55,7 +108,7 @@ def render(root, comparison_ok, aggregate_ok, evidence_ok):
             verdict, evidence = read_evidence(root / "evidence")
             confirmed, unverified = verdict["confirmed"], verdict["unverified"]
             incomplete |= not verdict["complete"]
-            details.append(evidence)
+            details.append(compact_evidence(evidence, confirmed))
         except (OSError, ValueError):
             evidence_ok = False
     if not evidence_ok:

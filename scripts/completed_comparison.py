@@ -1,4 +1,4 @@
-"""Find a scheduled, fully reported comparison for this patch and baseline."""
+"""Find a reported scheduled result for the exact patch and GCC revisions."""
 
 import itertools
 import json
@@ -25,7 +25,19 @@ def entries(get, endpoint, field, **query):
 
 def completed_run(get, repo, ref, revision, patch, baseline, tip, reporting):
     key = f"{patch}-{baseline}-{tip}-{reporting}"
-    name = f"completed-comparison-{key}"
+    for prefix, job in (
+        ("completed-comparison", "Record scheduled result"),
+        ("reported-apply-failure", "Record application failure"),
+    ):
+        run_id = verified_run(
+            get, repo, ref, revision, f"{prefix}-{key}", f" / {job} {key}"
+        )
+        if run_id is not None:
+            return run_id
+    return None
+
+
+def verified_run(get, repo, ref, revision, name, suffix):
     for artifact in entries(get, "actions/artifacts", "artifacts", name=name):
         source = artifact.get("workflow_run") or {}
         if (
@@ -43,12 +55,12 @@ def completed_run(get, repo, ref, revision, patch, baseline, tip, reporting):
             or run["head_repository"]["full_name"] != repo
         ):
             continue
-        # A build has an artifact token. Only the trusted hosted completion
-        # job can certify that every required build and report finished.
+        # A build has an artifact token. Require the corresponding hosted
+        # job as well, including when neither GCC revision accepted the patch.
         for job in entries(get, f"actions/runs/{run_id}/jobs", "jobs", filter="latest"):
             if (
-                job["name"].endswith(f" / Record scheduled result {key}")
-                and "ubuntu-24.04" in job["labels"]
+                job["name"].endswith(suffix)
+                and job["labels"] == ["ubuntu-24.04"]
                 and job["conclusion"] == "success"
             ):
                 return run_id
@@ -81,7 +93,7 @@ def main():
         return
     if run_id is not None:
         print(
-            f"Reusing the completed comparison in https://github.com/{repo}/actions/runs/{run_id}"
+            f"Reusing the reported result in https://github.com/{repo}/actions/runs/{run_id}"
         )
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             print(f"completed_run={run_id}", file=output)
