@@ -53,6 +53,21 @@ class CompletedComparisonTests(unittest.TestCase):
     def test_shadow_receipt_does_not_suppress_patchwork_publication(self):
         self.assertIsNone(self.lookup(reporting="true"))
 
+    def test_apply_failure_is_a_separate_report_for_the_same_revisions_only(self):
+        self.name = self.artifact["name"] = "reported-apply-failure-123-abc-tip-false"
+        self.assertIsNone(self.lookup())  # Mismatched job
+        self.job["name"] = (
+            "patch_matrix (example, 123) / Record application failure 123-abc-tip-false"
+        )
+        self.assertEqual(self.lookup(), 5)
+        self.assertIsNone(self.lookup(tip="later"))
+        self.assertIsNone(self.lookup(reporting="true"))
+        self.job["labels"].append("self-hosted")
+        self.assertIsNone(self.lookup())
+        self.job["labels"].pop()
+        self.job["conclusion"] = "skipped"
+        self.assertIsNone(self.lookup())
+
     def test_new_tip_and_other_patch_reports_do_not_suppress_work(self):
         self.assertIsNone(self.lookup(tip="later"))
         self.job["name"] = self.job["name"].replace("123", "124")

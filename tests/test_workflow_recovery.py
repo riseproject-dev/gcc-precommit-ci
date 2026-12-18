@@ -83,6 +83,79 @@ def evaluate(expression, values, workspace=None, cancelled=False):
 
 
 class WorkflowRecoveryTests(unittest.TestCase):
+    def test_git_am_uses_exit_status_and_aborts_only_a_real_rejection(self):
+        path = WORKFLOWS / "run-checks.yaml"
+        git = """
+            git() {
+              case "$1 $2" in
+                "am --show-current-patch=diff") return "$HAS_NO_PATCH" ;;
+                "am --abort") return 0 ;;
+                "am "*) echo "whitespace warning" >&2; return "$AM_STATUS" ;;
+                *) return 0 ;;
+              esac
+            }
+        """
+        for step, key in (
+            ("Apply patches to baseline", "apply_baseline"),
+            ("Apply patches to tip of tree", "apply_tot"),
+        ):
+            block = named_step(path, step)
+            self.assertNotIn("continue-on-error", block)
+            command = re.sub(r"\$\{\{[^}]+\}\}", "abc", shell_body(block))
+            for status, no_patch, output in (
+                (0, 1, "true"),
+                (1, 0, "false"),
+                (128, 1, None),
+            ):
+                with self.subTest(
+                    step=step, status=status
+                ), tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / "gcc").mkdir()
+                    result = Path(tmp) / "result"
+                    proc = subprocess.run(
+                        ["bash", "-e", "-c", textwrap.dedent(git) + command],
+                        cwd=tmp,
+                        capture_output=True,
+                        text=True,
+                        env=dict(
+                            os.environ,
+                            GITHUB_OUTPUT=str(result),
+                            AM_STATUS=str(status),
+                            HAS_NO_PATCH=str(no_patch),
+                        ),
+                    )
+                    if output is None:
+                        self.assertNotEqual(proc.returncode, 0)
+                        self.assertFalse(result.exists())
+                    else:
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        self.assertEqual(result.read_text().strip(), f"{key}={output}")
+
+    def test_only_reported_double_rejections_get_an_application_receipt(self):
+        body = (
+            (WORKFLOWS / "run-checks.yaml")
+            .read_text()
+            .split("\n  record-apply-failure:\n")[1]
+            .split("\n  record-result:\n")[0]
+        )
+        self.assertIn("needs: [lint, apply]", body)
+        self.assertIn("name: reported-apply-failure-", body)
+        expr = " ".join(body.split("if: >-", 1)[1].split("runs-on:", 1)[0].split())
+        args = {
+            "success()": True,
+            "github.event_name": "schedule",
+            "github.workflow": "Patchworks",
+            "needs.apply.outputs.apply_failure": "true",
+        }
+        self.assertTrue(evaluate(expr, args))
+        for key, value in (
+            ("success()", False),
+            ("github.event_name", "workflow_dispatch"),
+            ("github.workflow", "Staging"),
+            ("needs.apply.outputs.apply_failure", "false"),
+        ):
+            self.assertFalse(evaluate(expr, {**args, key: value}))
+
     def test_replays_skip_only_the_scheduled_lookup_step(self):
         path = WORKFLOWS / "run-checks.yaml"
         previous, rest = path.read_text().split("\n  download_patches:\n", 1)
