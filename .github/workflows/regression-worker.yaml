@@ -3,9 +3,6 @@ name: Build and test patch
 on:
   workflow_call:
     inputs:
-      patch_name:
-        required: true
-        type: string
       patch_id:
         required: true
         type: string
@@ -62,17 +59,13 @@ jobs:
         with:
           free_up_space: true
 
-      - name: Restore submodules from cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT: gcc-sources-${{ inputs.baseline_hash }}
-        run: bash ../scripts/download_source_cache.sh
-
-      - name: Restore submodules
-        run: |
-          rm -rf .git binutils dejagnu gcc gdb glibc newlib qemu
-          unzip cache.zip
-          rm -rf cache.zip
+      - name: Restore build sources
+        uses: ./.github/actions/restore-build-sources
+        with:
+          patch_id: ${{ inputs.patch_id }}
+          baseline_hash: ${{ inputs.baseline_hash }}
+          base: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
+          patched: ${{ inputs.patch_applied_gcchash }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -82,14 +75,6 @@ jobs:
       - name: Install Python dependencies
         run: |
           pip install -r ../requirements.txt --break-system-packages
-
-      - name: Extract and apply patches
-        uses: ./.github/actions/extract-apply-patches-trunk-or-baseline
-        with:
-          patch_name: ${{ inputs.patch_name }}
-          baseline_hash: ${{ inputs.baseline_hash }}
-          build_only: ${{ inputs.build_only }}
-          tot_hash: ${{ inputs.tot_hash }}
 
       - name: Build gcc
         id: build-status
@@ -129,25 +114,13 @@ jobs:
         with:
           free_up_space: true
 
-      - name: Restore submodules from cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT: gcc-sources-${{ inputs.baseline_hash }}
-        run: bash ../scripts/download_source_cache.sh
-
-      - name: Restore submodules
-        run: |
-          rm -rf .git binutils dejagnu gcc gdb glibc newlib qemu
-          unzip cache.zip
-          rm -rf cache.zip
-
-      - name: Extract and apply patches
-        uses: ./.github/actions/extract-apply-patches-trunk-or-baseline
+      - name: Restore build sources
+        uses: ./.github/actions/restore-build-sources
         with:
-          patch_name: ${{ inputs.patch_name }}
+          patch_id: ${{ inputs.patch_id }}
           baseline_hash: ${{ inputs.baseline_hash }}
-          build_only: ${{ inputs.build_only }}
-          tot_hash: ${{ inputs.tot_hash }}
+          base: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
+          patched: ${{ inputs.patch_applied_gcchash }}
 
       - name: Prepare toolchain dependencies
         uses: ./.github/actions/common/setup-dependencies
@@ -215,28 +188,16 @@ jobs:
         with:
           free_up_space: false
 
-      - name: Restore submodules from cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT: gcc-sources-${{ inputs.baseline_hash }}
-        run: bash ../scripts/download_source_cache.sh
-
-      - name: Restore submodules
-        run: |
-          rm -rf .git binutils dejagnu gcc gdb glibc newlib qemu
-          unzip cache.zip
-          rm -rf cache.zip
+      - name: Restore build sources
+        uses: ./.github/actions/restore-build-sources
+        with:
+          patch_id: ${{ inputs.patch_id }}
+          baseline_hash: ${{ inputs.baseline_hash }}
+          base: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
+          patched: ${{ inputs.patch_applied_gcchash }}
 
       - name: Install Python dependencies
         run: python -m pip install -r ../requirements.txt --break-system-packages
-
-      - name: Extract and apply patches
-        uses: ./.github/actions/extract-apply-patches-trunk-or-baseline
-        with:
-          patch_name: ${{ inputs.patch_name }}
-          baseline_hash: ${{ inputs.baseline_hash }}
-          build_only: ${{ inputs.build_only }}
-          tot_hash: ${{ inputs.tot_hash }}
 
       - name: Prepare toolchain dependencies
         uses: ./.github/actions/common/setup-dependencies
@@ -301,29 +262,17 @@ jobs:
         with:
           free_up_space: false
 
-      - name: Restore submodules from cache
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT: gcc-sources-${{ inputs.baseline_hash }}
-        run: bash ../scripts/download_source_cache.sh
-
-      - name: Restore submodules
-        run: |
-          rm -rf .git binutils dejagnu gcc gdb glibc newlib qemu
-          unzip cache.zip
-          rm -rf cache.zip
+      - name: Restore build sources
+        uses: ./.github/actions/restore-build-sources
+        with:
+          patch_id: ${{ inputs.patch_id }}
+          baseline_hash: ${{ inputs.baseline_hash }}
+          base: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
+          patched: ${{ inputs.patch_applied_gcchash }}
 
       - name: Install Python dependencies
         run: |
           pip install -r ../requirements.txt --break-system-packages
-
-      - name: Extract and apply patches
-        uses: ./.github/actions/extract-apply-patches-trunk-or-baseline
-        with:
-          patch_name: ${{ inputs.patch_name }}
-          baseline_hash: ${{ inputs.baseline_hash }}
-          build_only: ${{ inputs.build_only }}
-          tot_hash: ${{ inputs.tot_hash }}
 
       - name: Get target string
         id: target-string

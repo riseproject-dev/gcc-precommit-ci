@@ -148,7 +148,23 @@ selection, update the pre-commit gitlink to the published toolchain revision.
 For changes that affect baseline comparability, update post-commit and wait for
 a new valid baseline before updating pre-commit. When source submodules change,
 bump the `precommit-hosted-sources-` restore/save key in the hosted source job.
-Patch workers receive the prepared `gcc-sources-<baseline>` artifact for their run.
+
+## Source download failures
+
+The hosted initialization job keeps its normal source cache. It sends the
+dependency checkouts and just two GCC snapshots in the `gcc-sources-<baseline>`
+artifact. The hosted apply job uses its full history for three-way application.
+It uploads the resulting commits as `applied-<patch ID>-<commit>`. The disposable
+worker verifies the selected base and checks out the reported commit. The tip
+is the base only for a build-only result.
+
+If a download times out, compare the snapshot size in the initialization log
+with the byte offsets in the worker log. A retry resumes the same artifact.
+If checkout fails, compare the hosted `Packed` line with the selected base
+and patched hash. A missing pack or mismatched revision must fail the build.
+Keep cross-job writable caches out of the worker. A new workflow revision
+takes effect on new runs. Rerunning an older workflow retains its original
+archive format.
 
 ## Incident Stop Controls
 

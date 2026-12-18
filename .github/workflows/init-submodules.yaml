@@ -136,8 +136,10 @@ jobs:
           key: precommit-hosted-sources-v1
 
       - name: Archive sources for this run
-        run: |
-          zip -r cache.zip .git binutils dejagnu gcc gdb glibc newlib qemu
+        env:
+          BASELINE: ${{ steps.checkout-baseline.outputs.baseline_hash }}
+          TIP: ${{ steps.tot-hash.outputs.tot_hash }}
+        run: bash ../scripts/source_snapshot.sh archive
 
       # All patch workers in this run can reuse the hosted source checkout.
       - name: Upload source archive
@@ -146,6 +148,7 @@ jobs:
           name: gcc-sources-${{ steps.checkout-baseline.outputs.baseline_hash }}
           path: |
             riscv-gnu-toolchain/cache.zip
+          compression-level: 0
           retention-days: 5
 
     outputs:
