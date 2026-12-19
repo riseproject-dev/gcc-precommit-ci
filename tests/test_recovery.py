@@ -1,6 +1,7 @@
 """A historical patch needs evidence from the trusted hosted workflow."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from contextlib import chdir
 from io import BytesIO
 import json
 import os
@@ -106,6 +107,81 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.missing(), [])
         self.assertTrue(any("page=2" in r for r in self.requests))
 
+    def test_source_must_be_unique_usable_and_from_this_run(self):
+        now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+        baseline = "a" * 40
+        valid = dict(
+            name="gcc-sources-" + baseline,
+            expired=False,
+            size_in_bytes=45,
+            expires_at=(now + timedelta(days=5)).isoformat(),
+        )
+
+        def get(path):
+            self.assertEqual(urlsplit(path).path, "actions/runs/88/artifacts")
+            self.assertEqual(parse_qs(urlsplit(path).query)["name"], [valid["name"]])
+            return {"artifacts": items}
+
+        items = [valid]
+        recovery.require_source(get, 88, baseline, now)
+        for items in (
+            [],
+            [valid, valid],
+            [dict(valid, name="other")],
+            [dict(valid, expired=True)],
+            [dict(valid, size_in_bytes=0)],
+            [dict(valid, expires_at="2026-12-19T06:00:00Z")],
+        ):
+            with self.subTest(items=items), self.assertRaises(ValueError):
+                recovery.require_source(get, 88, baseline, now)
+
+    def test_recovery_skips_terminal_patches_but_keeps_series_prerequisites(self):
+        tools = ROOT / "riscv-gnu-toolchain/scripts"
+        with patch.object(sys, "path", [str(tools), *sys.path]):
+            import create_patches_files
+            import riscv_patch_scope
+
+        series = {
+            "name": "RISC-V example",
+            "web_url": "https://example.org/series",
+            "patches": [{"id": i, "mbox": str(i)} for i in range(1, 4)],
+        }
+
+        def detail(i):
+            return dict(
+                project={"id": 6},
+                id=int(i),
+                name="RISC-V: example",
+                state={"1": "committed", "2": "superseded", "3": "new"}[i],
+                series=[{"id": 456}],
+                web_url="https://example.org/" + i,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.object(
+            riscv_patch_scope, "patch_detail", side_effect=detail
+        ), patch.object(create_patches_files, "request_page") as fetch, patch.object(
+            sys, "path", sys.path.copy()
+        ):
+            fetch.return_value.json.return_value = series
+            self.assertEqual(recovery.prepare_patches(), [])
+            Path("patch_numbers_to_run.txt").write_text("1 2 3")
+            targets = recovery.prepare_patches()
+            self.assertEqual([t["patch_id"] for t in targets], ["3"])
+            urls = Path("patch_urls") / targets[0]["patch_name"]
+            self.assertEqual(urls.read_text().splitlines(), ["1", "2", "3"])
+
+    def test_truncated_matrix_name_can_still_report_an_application_failure(self):
+        self.job["name"] = (
+            "patch_matrix (456-long-subject... / Record application failure 123-"
+            + "a" * 40
+            + "-"
+            + "b" * 40
+            + "-false"
+        )
+        self.assertEqual(self.missing(), [])
+        self.job["name"] = self.job["name"].replace("123-", "1234-")
+        self.assertEqual(self.missing(), [self.target])
+
     def test_apply_failure_requires_specific_report_step_and_numeric_id(self):
         step = dict(name="Report patch failed to apply anywhere", conclusion="success")
         self.job.update(name="patch_matrix (456-example-1, 123) / apply", steps=[step])
@@ -132,28 +208,51 @@ class RecoveryTests(unittest.TestCase):
         self.expired = True
         self.assertEqual(self.missing(), [self.target])
 
+    def matrix(self, targets, flag="false", attempt="1"):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": self.repo,
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_RUN_ATTEMPT": attempt,
+                "GITHUB_OUTPUT": tmp + "/out",
+                "PATCHWORK_REPORTING_ENABLED": flag,
+            },
+        ), patch.object(sys, "argv", ["recovery.py", "matrix"]), patch.object(
+            recovery, "prepare_patches", return_value=targets
+        ), patch.object(
+            recovery.subprocess,
+            "check_output",
+            side_effect=lambda cmd: json.dumps(self.get(cmd[2].split("/", 3)[3])),
+        ):
+            recovery.main()
+            lines = Path(tmp + "/out").read_text().splitlines()
+            return {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
+
+    def test_batches_resume_after_filtering_completed_work(self):
+        targets = [
+            dict(patch_id=str(i), patch_name=f"456-example-{i}")
+            for i in range(123, 129)
+        ]
+        self.assertEqual(
+            self.matrix(targets), dict(patch_list=targets[1:5], has_more=True)
+        )
+        self.jobs += [
+            dict(self.job, name=self.job["name"].replace("123", str(i)))
+            for i in range(124, 128)
+        ]
+        self.assertEqual(
+            self.matrix(targets), dict(patch_list=targets[5:], has_more=False)
+        )
+        self.assertEqual(self.matrix([]), dict(patch_list=[], has_more=False))
+        self.assertFalse(self.matrix(targets[:4], "true")["has_more"])
+
     def test_publication_and_explicit_replays_keep_their_candidates(self):
         for flag, attempt in (("true", "1"), ("TRUE", "1"), ("false", "2")):
-            with tempfile.TemporaryDirectory() as tmp, patch.dict(
-                os.environ,
-                {
-                    "GITHUB_REPOSITORY": self.repo,
-                    "GITHUB_REF_NAME": "main",
-                    "GITHUB_RUN_ATTEMPT": attempt,
-                    "GITHUB_OUTPUT": tmp + "/out",
-                    "PATCHWORK_REPORTING_ENABLED": flag,
-                },
-            ), patch.object(sys, "argv", ["recovery.py", "matrix"]), patch.object(
-                recovery, "patch_targets", return_value=[self.target]
-            ), patch.object(
-                recovery, "missing_targets"
-            ) as lookup:
-                recovery.main()
-                lookup.assert_not_called()
-                self.assertEqual(
-                    json.loads(Path(tmp + "/out").read_text().split("=", 1)[1]),
-                    [self.target],
-                )
+            self.assertEqual(
+                self.matrix([self.target], flag, attempt)["patch_list"], [self.target]
+            )
+            self.assertEqual(self.requests, [])
 
     def test_long_series_cannot_queue_all_prefixes_in_one_poll(self):
         workflows = ROOT / ".github/workflows"

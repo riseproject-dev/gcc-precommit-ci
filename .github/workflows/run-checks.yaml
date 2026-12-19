@@ -57,6 +57,13 @@ jobs:
           TIP: ${{ inputs.tot_hash }}
         run: python3 scripts/completed_comparison.py
 
+      - name: Check the source archive before opening a patch issue
+        if: ${{ steps.lookup.outputs.completed_run == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.baseline_hash }}
+        run: python3 scripts/recovery.py source
+
   download_patches:
     needs: [previous-comparison]
     if: ${{ needs.previous-comparison.result == 'success' && needs.previous-comparison.outputs.completed_run == '' }}

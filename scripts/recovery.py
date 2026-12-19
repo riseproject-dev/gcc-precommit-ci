@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from time import sleep
 from zipfile import ZipFile
 
 from completed_comparison import SCHEDULED_WORKFLOWS, entries
@@ -17,6 +18,47 @@ from patch_matrix import patch_targets
 
 DOWNTIME = ".github/workflows/downtime-runner.yaml"
 CHECKPOINT = "downtime_runner_success"
+# Each patch can occupy a worker for 24 hours. Leave a day of the five-day
+# source lifetime for setup, queueing and retries. Check actual expiry too.
+MAX_PATCHES = 4
+
+
+def require_source(get, run_id, baseline, now):
+    """Fail before opening a patch issue if the run lost its source archive."""
+    name = f"gcc-sources-{baseline}"
+    matches = [
+        item
+        for item in entries(
+            get, f"actions/runs/{run_id}/artifacts", "artifacts", name=name
+        )
+        if item["name"] == name and item["expired"] is False
+    ]
+    if len(matches) != 1 or matches[0]["size_in_bytes"] <= 0:
+        raise ValueError(f"Expected one nonempty {name} in run {run_id}")
+    expires = datetime.fromisoformat(matches[0]["expires_at"].replace("Z", "+00:00"))
+    if expires <= now + timedelta(hours=6):
+        raise ValueError(f"{name} expires too soon to start another patch")
+
+
+def prepare_patches():
+    """Use the pinned selector and keep prerequisites of active patches intact."""
+    sys.path.insert(
+        0, str(Path(__file__).resolve().parents[1] / "riscv-gnu-toolchain/scripts")
+    )
+    from close_old_issues import TERMINAL_STATES
+    from create_patches_files import selected_patches, write_patch_files
+    from riscv_patch_scope import patch_detail
+
+    path = Path("patch_numbers_to_run.txt")
+    ids = path.read_text().split() if path.exists() else []
+    patches = (patch_detail(i) for i in ids)
+    write_patch_files(
+        selected_patches(p for p in patches if p["state"] not in TERMINAL_STATES)
+    )
+    return patch_targets(
+        json.loads(Path("artifact_names.txt").read_text()),
+        Path("patchworks_metadata"),
+    )
 
 
 def scheduled(run, repo, branch):
@@ -69,7 +111,7 @@ def terminal_job(job, patch_id):
         return False
     name = job["name"]
     if re.search(
-        rf" / Record scheduled result {patch_id}-[a-f0-9]{{40}}-[a-f0-9]{{40}}-false$",
+        rf" / Record (?:scheduled result|application failure) {patch_id}-[a-f0-9]{{40}}-[a-f0-9]{{40}}-false$",
         name,
     ):
         return True
@@ -121,7 +163,21 @@ def main():
     def get(path):
         return json.loads(api(path))
 
-    if sys.argv[1] == "window":
+    if sys.argv[1] == "source":
+        for attempt in range(3):
+            try:
+                require_source(
+                    get,
+                    int(os.environ["GITHUB_RUN_ID"]),
+                    os.environ["BASELINE"],
+                    datetime.now(timezone.utc),
+                )
+                return
+            except (subprocess.CalledProcessError, ValueError):
+                if attempt == 2:
+                    raise
+                sleep(10)
+    elif sys.argv[1] == "window":
         start = last_checkpoint(
             get, lambda i: api(f"actions/artifacts/{i}/zip"), repo, branch
         )
@@ -131,20 +187,21 @@ def main():
             return
         outputs = {"start_date": dates[0].isoformat(), "end_date": dates[1].isoformat()}
     elif sys.argv[1] == "matrix":
-        names = Path("artifact_names.txt")
-        targets = patch_targets(
-            json.loads(names.read_text()) if names.exists() else [],
-            Path("patchworks_metadata"),
-        )
+        targets = prepare_patches()
         # In publication mode the preceding Patchwork check is authoritative.
         if (
             os.environ["PATCHWORK_REPORTING_ENABLED"].lower() != "true"
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
         ):
             targets = missing_targets(get, repo, branch, targets)
-        outputs = {"patch_list": json.dumps(targets)}
+        # Revisit a partial window with fresh sources. The normal hosted
+        # receipts (or Patchwork checks) remove completed work on the next scan.
+        outputs = {
+            "patch_list": json.dumps(targets[:MAX_PATCHES]),
+            "has_more": "true" if len(targets) > MAX_PATCHES else "false",
+        }
     else:
-        raise ValueError("Expected window or matrix")
+        raise ValueError("Expected source, window or matrix")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in outputs.items():
             print(f"{key}={value}", file=output)

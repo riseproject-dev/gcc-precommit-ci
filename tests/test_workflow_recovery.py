@@ -528,6 +528,7 @@ class WorkflowRecoveryTests(unittest.TestCase):
             "needs.check_last_runner.result": "success",
             "needs.fetch_patches.result": "success",
             "needs.fetch_patches.outputs.patch_targets": "['fixture']",
+            "needs.fetch_patches.outputs.has_more": "false",
             "needs.init-submodules.result": "success",
             "needs.patch_matrix.result": "success",
         }
@@ -541,6 +542,9 @@ class WorkflowRecoveryTests(unittest.TestCase):
             }
         )
         self.assertTrue(evaluate(expression, empty))
+        for flag in ("true", ""):
+            partial = {**base, "needs.fetch_patches.outputs.has_more": flag}
+            self.assertFalse(evaluate(expression, partial))
         for job in (
             "check_last_runner",
             "fetch_patches",
@@ -552,6 +556,23 @@ class WorkflowRecoveryTests(unittest.TestCase):
                     failed = dict(base, **{f"needs.{job}.result": result})
                     self.assertFalse(evaluate(expression, failed))
         self.assertFalse(evaluate(expression, base, cancelled=True))
+
+    def test_incomplete_comparisons_hold_recovery_without_hiding_new_failures(self):
+        step = named_step(
+            WORKFLOWS / "generate-precommit-summary.yaml",
+            "Keep incomplete comparisons in the recovery window",
+        )
+        self.assertIn("exit 1", shell_body(step))
+        for workflow, labels, expected in (
+            ("Downtime-Runner", "invalid,new-regressions", True),
+            ("Downtime-Runner", "new-regressions", False),
+            ("Patchworks", "invalid", False),
+        ):
+            values = {
+                "github.workflow": workflow,
+                "steps.verdict.outputs.labels": labels,
+            }
+            self.assertEqual(evaluate(condition(step), values), expected)
 
 
 if __name__ == "__main__":
