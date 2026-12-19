@@ -122,11 +122,12 @@ class ReplenishmentTests(unittest.TestCase):
         self.assertEqual(delete.args[:2], ("DELETE", f"{jit.RUNNERS}/21"))
         self.assertEqual(create.args[:2], ("POST", jit.RUNNERS + "/generate-jitconfig"))
         self.assertEqual(
-            create.args[3]["labels"], ["self-hosted", "Linux", "X64", jit.NAME]
+            create.args[3]["labels"],
+            ["self-hosted", "Linux", "X64", jit.NAME, "rise-precommit-loan-07"],
         )
 
     def test_second_host_routes_existing_jobs_without_claiming_the_first_host(self):
-        second = "rise-precommit-regression-04"
+        second = "rise-precommit-regression-05"
         first = {"name": jit.ROUTING_LABEL, "status": "online", "busy": True}
         self.api.side_effect = [{"runners": [first]}, {"encoded_jit_config": CONFIG}]
         with patch.object(jit, "NAME", second):
@@ -138,6 +139,24 @@ class ReplenishmentTests(unittest.TestCase):
             create.args[3]["labels"],
             ["self-hosted", "Linux", "X64", second, jit.ROUTING_LABEL],
         )
+
+    def test_loan_targets_only_the_dedicated_label_on_07(self):
+        workflow = (
+            Path(__file__).resolve().parents[1]
+            / ".github/workflows/lend-runner-07.yaml"
+        )
+        self.assertIn(
+            f"runs-on: [self-hosted, linux, x64, {jit.LOAN_LABEL}]",
+            workflow.read_text(),
+        )
+        for slot in range(5, 12):
+            name = f"rise-precommit-regression-{slot:02}"
+            with self.subTest(name=name), patch.object(jit, "NAME", name):
+                self.api.side_effect = [{"runners": []}, {"encoded_jit_config": CONFIG}]
+                jit.next_config()
+                labels = self.api.call_args.args[3]["labels"]
+                self.assertEqual(labels.count(jit.ROUTING_LABEL), 1)
+                self.assertEqual(jit.LOAN_LABEL in labels, slot == 7)
 
     def test_registration_api_failure_prevents_changes_to_local_runner(self):
         self.command.side_effect = ["LoadState=loaded\nActiveState=inactive", ""]

@@ -38,6 +38,9 @@ on:
         description: "Outcome of the requested testsuite or its timeout retry"
         value: ${{ (inputs.run_on_self_hosted && jobs.run-on-self-hosted.outputs.test_status == 'success' || !inputs.run_on_self_hosted && (jobs.test.outputs.test_status == 'success' || jobs.rerun-timeouts.outputs.test_status == 'success')) && 'success' || 'failure' }}
 
+env:
+  RISE_MAX_JOBS: ${{ vars.RISE_MAX_JOBS }}
+
 permissions:
   actions: read
   contents: read
@@ -214,7 +217,7 @@ jobs:
       - name: Build
         run: |
           cd build
-          make ${{ inputs.mode }} -j32
+          make ${{ inputs.mode }} -j"${RISE_MAKE_JOBS:?}"
 
       - name: Replace allowlist
         run: |
