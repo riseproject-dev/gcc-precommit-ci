@@ -41,6 +41,7 @@ The normal data flow is:
 | `PATCHWORK_API` | Repository or organization secret | GCC Patchwork check write access for a RISE-managed service account | Post Patchwork check results | Production cutover |
 | `PATCHWORK_CHECK_USERNAME` | Repository variable | Patchwork username, not a token | Identifies checks written by the RISE account during recovery scans | Shadow validation |
 | `PATCHWORK_REPORTING_ENABLED` | Repository variable | `false` for shadow, a reviewed full commit SHA for a manual pilot, or `true` for production | Enables reporting for the selected mode | Shadow testing can run while unset |
+| `PATCHWORK_TEST_PILOT` | Repository variable | Optional `<workflow SHA>:<Patchwork ID>` during shadow testing | Publishes one selected manual patch's complete testsuite verdict on the first attempt | Remove after verification |
 | `PATCHWORK_OVERRIDE_USERS` | Repository variable | Comma-separated GitHub logins, without spaces | Allows only designated maintainers to issue manual Patchwork result commands | Production cutover |
 | `RISE_CI_READ_TOKEN` | Repository or organization secret | Read Actions artifacts and metadata from `riseproject-dev/gcc-postcommit-ci` | Download baseline sum files | First pre-commit comparison |
 | `GIST_TOKEN` | Repository or organization secret | Create gists from a RISE-managed account | Store oversized build or summary excerpts | Only needed for large report previews |

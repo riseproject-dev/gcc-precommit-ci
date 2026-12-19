@@ -426,6 +426,14 @@ jobs:
         id: publish
         if: ${{ !cancelled() && github.workflow != 'Staging' && steps.test-report.outcome == 'success' && steps.verdict.outcome == 'success' }}
         env:
+          # A scoped pilot publishes only the final comparison. Keep earlier
+          # stages in shadow mode so a rejected write cannot block testing.
+          PATCHWORK_REPORTING_ENABLED: >-
+            ${{ (env.PATCHWORK_REPORTING_ENABLED == 'true' ||
+                 (github.workflow == 'Patchworks' && github.event_name == 'workflow_dispatch' &&
+                  github.run_attempt == 1 && github.event.inputs.patch_id == inputs.patch_id &&
+                  vars.PATCHWORK_TEST_PILOT == format('{0}:{1}', github.sha, inputs.patch_id) &&
+                  !contains(steps.verdict.outputs.labels, 'invalid'))) && 'true' || 'false' }}
           STATE: ${{ steps.verdict.outputs.state }}
           DESCRIPTION: ${{ steps.verdict.outputs.description }}
           PATCHWORK_TOKEN: ${{ secrets.PATCHWORK_API }}

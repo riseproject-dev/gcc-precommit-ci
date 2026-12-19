@@ -703,7 +703,7 @@ jobs:
         env:
           STAGING_ISSUE_NUM: ${{ needs.create-issue.outputs.issue_num }}
           ORIGINAL_PATCH_ISSUE_NUM: ${{ inputs.original_patch_issue_num }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
         with:
           script: |
             await github.rest.issues.createComment({

@@ -340,6 +340,47 @@ class WorkflowRecoveryTests(unittest.TestCase):
                     )
                     self.assertEqual(result, expected)
 
+    def test_pilot_only_publishes_the_selected_complete_comparison(self):
+        step = named_step(
+            WORKFLOWS / "generate-precommit-summary.yaml", "Publish testsuite verdict"
+        )
+        expr = " ".join(
+            step.split("PATCHWORK_REPORTING_ENABLED: >-")[1].split("STATE:")[0].split()
+        )
+        sha = "a" * 40
+        base = {
+            "env.PATCHWORK_REPORTING_ENABLED": "false",
+            "github.workflow": "Patchworks",
+            "github.event_name": "workflow_dispatch",
+            "github.event.inputs.patch_id": "123",
+            "github.run_attempt": 1,
+            "vars.PATCHWORK_TEST_PILOT": sha + ":123",
+            "github.sha": sha,
+            "inputs.patch_id": "123",
+            "steps.verdict.outputs.labels": "new-regressions",
+        }
+        self.assertEqual(evaluate(expr, base), "true")
+        for field, value in (
+            ("github.workflow", "Staging"),
+            ("github.event_name", "schedule"),
+            ("github.run_attempt", 2),
+            ("github.sha", "b" * 40),
+            ("github.event.inputs.patch_id", ""),
+            ("inputs.patch_id", "124"),
+            ("vars.PATCHWORK_TEST_PILOT", sha + ":124"),
+            ("vars.PATCHWORK_TEST_PILOT", ""),
+            ("steps.verdict.outputs.labels", "new-regressions,invalid"),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(evaluate(expr, {**base, field: value}), "false")
+        production = {
+            **base,
+            "env.PATCHWORK_REPORTING_ENABLED": "true",
+            "github.event_name": "schedule",
+            "vars.PATCHWORK_TEST_PILOT": "",
+        }
+        self.assertEqual(evaluate(expr, production), "true")
+
     def test_summary_requires_original_run_context(self):
         text = (WORKFLOWS / "generate-precommit-summary.yaml").read_text()
         trigger = text.split("\non:\n", 1)[1].split("\nenv:\n", 1)[0]

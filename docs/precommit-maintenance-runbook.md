@@ -87,7 +87,14 @@ Before enabling writes:
 - run one real patch in shadow mode and compare it with the legacy result;
 - restrict manual result overrides to designated repository maintainers.
 
-To validate publication before enabling all schedules, set the repository variable
+For a single testsuite verdict, keep shadow mode and set the repository variable
+`PATCHWORK_TEST_PILOT` to `<reviewed 40-character workflow SHA>:<Patchwork ID>`.
+Manually dispatch `Patchworks` at that revision with that explicit patch ID.
+Only the first attempt may publish a complete testsuite comparison. A build-only
+result, an incomplete comparison and intermediate build or lint states stay on
+GitHub. Remove the variable after the run and verify the target URL in Patchwork.
+
+To validate all stages before enabling all schedules, set the repository variable
 `PATCHWORK_REPORTING_ENABLED` to the full 40-character SHA of the reviewed
 workflow revision, then dispatch `Patchworks` at that revision. Only a manual
 `Patchworks` run with that exact SHA may publish in this mode. Verify the RISE
