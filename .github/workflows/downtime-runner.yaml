@@ -3,7 +3,7 @@ name: Downtime-Runner
 on:
   schedule:
     # Empty windows finish quickly. A busy window keeps the global lock.
-    - cron: '17 2,8,14,20 * * *'
+    - cron: '17 */2 * * *'
 
 # Read the saved checkpoint only after the preceding recovery has finished.
 concurrency:
@@ -65,15 +65,7 @@ jobs:
           END: ${{ needs.check_last_runner.outputs.end_date }}
         run: python scripts/check_patch_checks.py -start "$START" -end "$END"
 
-      - name: Get list of new patches
-        run: |
-          mkdir -p patch_urls
-          mkdir -p patchworks_metadata
-          if [ -f ./patch_numbers_to_run.txt ]; then
-            python scripts/create_patches_files.py -file ./patch_numbers_to_run.txt
-          fi
-
-      - name: List patch artifacts
+      - name: Select the next batch and prepare patch files
         id: list_patches
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,6 +91,7 @@ jobs:
 
     outputs:
       patch_targets: ${{ steps.list_patches.outputs.patch_list }}
+      has_more: ${{ steps.list_patches.outputs.has_more }}
       end_date: ${{ needs.check_last_runner.outputs.end_date }}
 
   init-submodules:
@@ -111,7 +104,7 @@ jobs:
     needs: [check_last_runner, fetch_patches, init-submodules, patch_matrix]
     # Empty queues intentionally skip the downstream jobs. Failed or cancelled
     # processing must retain the old checkpoint so the next scan can retry it.
-    if: ${{ !cancelled() && needs.check_last_runner.result == 'success' && needs.fetch_patches.result == 'success' && (needs.fetch_patches.outputs.patch_targets == '[]' || (needs.init-submodules.result == 'success' && needs.patch_matrix.result == 'success')) }}
+    if: ${{ !cancelled() && needs.check_last_runner.result == 'success' && needs.fetch_patches.result == 'success' && needs.fetch_patches.outputs.has_more == 'false' && (needs.fetch_patches.outputs.patch_targets == '[]' || (needs.init-submodules.result == 'success' && needs.patch_matrix.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

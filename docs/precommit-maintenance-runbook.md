@@ -47,12 +47,20 @@ For a large regression, the issue can list several boards together when the
 same checks fail with identical counts and timeout annotations. The verdict
 counts each transition. The comparison artifact retains every original row.
 
-`Downtime-Runner` checks every six hours. It processes at most one UTC day
+`Downtime-Runner` checks every two hours. It scans at most one UTC day
 per run up to yesterday at noon. A fresh installation starts one day before
 that cutoff. The last successful `downtime_runner_success` artifact holds
 the next start time. Check the window and the final `checkpoint` job when a
 scan stalls. A failed download, cancelled run or failed matrix leaves the
-old checkpoint in place. After a fix, the next scheduled scan retries it.
+old checkpoint in place. An incomplete comparison also blocks the checkpoint.
+A confirmed regression with complete evidence can advance it.
+
+Each batch tests at most four patches sequentially. A partial batch leaves
+the checkpoint in place. The next scan filters out completed work and creates
+a fresh source archive if more patches remain. Recovery skips committed and
+superseded patches as targets, keeping prerequisites of active series members.
+If the archive is missing, ambiguous, empty or within six hours of expiry,
+`previous-comparison` fails before creating an issue or queuing builds.
 
 In shadow mode the recovery scan checks for a successful hosted result or
 a reported failure to apply to both GCC revisions. The same Patchwork ID
@@ -79,7 +87,14 @@ Before enabling writes:
 - run one real patch in shadow mode and compare it with the legacy result;
 - restrict manual result overrides to designated repository maintainers.
 
-To validate publication before enabling all schedules, set the repository variable
+For a single testsuite verdict, keep shadow mode and set the repository variable
+`PATCHWORK_TEST_PILOT` to `<reviewed 40-character workflow SHA>:<Patchwork ID>`.
+Manually dispatch `Patchworks` at that revision with that explicit patch ID.
+Only the first attempt may publish a complete testsuite comparison. A build-only
+result, an incomplete comparison and intermediate build or lint states stay on
+GitHub. Remove the variable after the run and verify the target URL in Patchwork.
+
+To validate all stages before enabling all schedules, set the repository variable
 `PATCHWORK_REPORTING_ENABLED` to the full 40-character SHA of the reviewed
 workflow revision, then dispatch `Patchworks` at that revision. Only a manual
 `Patchworks` run with that exact SHA may publish in this mode. Verify the RISE

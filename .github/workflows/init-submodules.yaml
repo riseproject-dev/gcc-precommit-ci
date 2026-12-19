@@ -149,6 +149,7 @@ jobs:
           path: |
             riscv-gnu-toolchain/cache.zip
           compression-level: 0
+          if-no-files-found: error
           retention-days: 5
 
     outputs:

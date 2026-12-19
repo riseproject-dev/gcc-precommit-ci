@@ -426,9 +426,23 @@ jobs:
         id: publish
         if: ${{ !cancelled() && github.workflow != 'Staging' && steps.test-report.outcome == 'success' && steps.verdict.outcome == 'success' }}
         env:
+          # A scoped pilot publishes only the final comparison. Keep earlier
+          # stages in shadow mode so a rejected write cannot block testing.
+          PATCHWORK_REPORTING_ENABLED: >-
+            ${{ (env.PATCHWORK_REPORTING_ENABLED == 'true' ||
+                 (github.workflow == 'Patchworks' && github.event_name == 'workflow_dispatch' &&
+                  github.run_attempt == 1 && github.event.inputs.patch_id == inputs.patch_id &&
+                  vars.PATCHWORK_TEST_PILOT == format('{0}:{1}', github.sha, inputs.patch_id) &&
+                  !contains(steps.verdict.outputs.labels, 'invalid'))) && 'true' || 'false' }}
           STATE: ${{ steps.verdict.outputs.state }}
           DESCRIPTION: ${{ steps.verdict.outputs.description }}
           PATCHWORK_TOKEN: ${{ secrets.PATCHWORK_API }}
           TEST_REPORT: ${{ inputs.issue_num }}#issuecomment-${{ inputs.test_comment_id }}
         run: |
           python scripts/post_check_to_patchworks.py -event "$GITHUB_EVENT_NAME" -repo "$PRECOMMIT_REPOSITORY" -pid "$PATCH_ID" -desc "$DESCRIPTION" -iid "$TEST_REPORT" -state "$STATE" -context test -token "$PATCHWORK_TOKEN"
+
+      - name: Keep incomplete comparisons in the recovery window
+        if: ${{ github.workflow == 'Downtime-Runner' && contains(steps.verdict.outputs.labels, 'invalid') }}
+        run: |
+          echo "::error::Incomplete comparison for Patchwork $PATCH_ID. Keep the previous checkpoint."
+          exit 1
