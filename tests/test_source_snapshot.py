@@ -84,6 +84,32 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(self.command(gcc, "git", "rev-parse", "HEAD"), patched)
             self.assertEqual(self.command(gcc, "git", "status", "--porcelain"), "")
 
+    def test_dependency_fixture_does_not_depend_on_checkout_speed(self):
+        path = Path("gcc/testsuite/gcc.dg/cpp")
+        cpp = self.host / "gcc" / path
+        cpp.mkdir(parents=True)
+        (cpp / "_Pragma3.c").write_text('#pragma GCC dependency "mi1c.h"\n')
+        (cpp / "mi1c.h").touch()
+        self.git("add", str(path))
+        self.base = self.commit("fixture")
+        self.archive(self.base)
+        patched = self.commit("patched")
+        self.pack(self.base)
+
+        # Force the header to be checked out a second later on this worker.
+        hook = self.worker / "gcc/.git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(
+            f"#!/bin/sh\ncd {path}\n"
+            "touch -d @1700000000 _Pragma3.c\n"
+            "touch -d @1700000001 mi1c.h\n"
+        )
+        hook.chmod(0o755)
+        self.checkout(self.base, patched)
+        restored = self.worker / "gcc" / path
+        self.assertEqual((restored / "_Pragma3.c").stat().st_mtime, 1700000001)
+        self.assertEqual((restored / "mi1c.h").stat().st_mtime, 1700000001)
+
     def test_baseline_series_keeps_exact_commits_without_full_history(self):
         self.archive(self.tip)
         self.git("checkout", "-q", "--detach", self.base)
