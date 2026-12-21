@@ -35,6 +35,16 @@ case "$1" in
         git -C gcc merge-base --is-ancestor "$BASE" "$PATCHED"
         git -C gcc checkout -q --detach "$PATCHED"
         test "$(git -C gcc rev-parse HEAD)" = "$PATCHED"
+
+        # Git gives files checkout times. When checkout crosses a second,
+        # #pragma GCC dependency can diagnose an otherwise identical header.
+        cpp=gcc/gcc/testsuite/gcc.dg/cpp
+        if [[ -f $cpp/_Pragma3.c && -f $cpp/mi1c.h &&
+              $cpp/_Pragma3.c -ot $cpp/mi1c.h &&
+              ! -L $cpp/mi1c.h && ! -L $cpp/_Pragma3.c &&
+              $(realpath "$cpp") == "$PWD/$cpp" ]]; then
+            touch -chm -r "$cpp/mi1c.h" "$cpp/_Pragma3.c"
+        fi
         ;;
     *) exit 2 ;;
 esac
