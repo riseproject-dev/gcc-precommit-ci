@@ -18,8 +18,12 @@ Review the most recent `Patchworks` workflow on every on-call pass:
    expiry, disk pressure, or rate limiting before treating them as patch
    failures.
 4. Confirm the reported baseline issue is a RISE post-commit issue carrying
-   `valid-baseline`, and that all result links point to
-   `riseproject-dev/gcc-precommit-ci`.
+   `valid-baseline`. Check that all baseline sum links use the production
+   run in the issue's `Associated run is` line. Candidate sums come from
+   the current pre-commit run. A second trunk build of the same GCC revision
+   can have different results. Never mix artifacts across the two runs.
+   For a manual replay, request a GCC revision with a valid baseline issue.
+   The selector uses the newest eligible issue for that revision.
 
 Queue a GCC Patchwork patch when its own subject identifies RISC-V or its diff
 changes a RISC-V target path. Polling, staging, manual patch IDs and downtime
@@ -38,8 +42,8 @@ hour, and includes the usual 15-minute overlap. A long outage splits at noon
 UTC yesterday. Check the downtime scan for the earlier period.
 
 If a poll reuses a result, follow the run link in `previous-comparison`.
-The patch ID, baseline, trunk tip, workflow revision and publication mode
-must match. A `reported-apply-failure` artifact means both revisions rejected
+The patch ID, baseline SHA and run ID, trunk tip, workflow revision and
+publication mode must match. A `reported-apply-failure` artifact means both revisions rejected
 the patch and the hosted job reported it. No build ran. To retry the same
 inputs, use a manual dispatch or rerun the original workflow.
 
@@ -52,7 +56,7 @@ per run up to yesterday at noon. A fresh installation starts one day before
 that cutoff. The last successful `downtime_runner_success` artifact holds
 the next start time. Check the window and the final `checkpoint` job when a
 scan stalls. A failed download, cancelled run or failed matrix leaves the
-old checkpoint in place. An incomplete comparison also blocks the checkpoint.
+old checkpoint in place. An incomplete comparison blocks the checkpoint for that run.
 A confirmed regression with complete evidence can advance it.
 
 Each batch tests at most four patches sequentially. A partial batch leaves
@@ -69,6 +73,23 @@ whether the patch was handled. Live polling still matches the exact comparison.
 An artifact alone, an in-progress job or a Staging run cannot satisfy recovery.
 With scheduled publication enabled, missing Patchwork checks still need
 recovery. Manual runs and explicit reruns remain available.
+
+### Repeated compiler crashes during shadow recovery
+
+Recovery schedules untested patches before retries of reported incomplete
+comparisons. It leaves the original series prerequisites intact. If the two
+most recent reported holds for a Patchwork ID come from distinct scheduled
+recovery runs and both have a successful `Record partial ICE` step, the next
+scan lists both run links in its job summary and sets that patch aside for
+manual review. Earlier reports without the step only affect queue order.
+
+The step requires a published GitHub report, a verified regression and an
+internal compiler error on every board and language with missing candidate
+test drivers. Missing archives, incomplete DejaGnu summaries and other
+coverage gaps remain retryable. The issue stays open with its failure and
+incomplete coverage visible. No successful comparison receipt is created.
+Use `Patchworks` with the patch ID to retest. Live polls, manual replays and
+recovery with Patchwork publication enabled do not use this exception.
 
 ## Shadow And Production Modes
 

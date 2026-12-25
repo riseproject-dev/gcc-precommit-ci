@@ -10,7 +10,7 @@ from completed_comparison import completed_run
 class CompletedComparisonTests(unittest.TestCase):
     def setUp(self):
         self.repo = "riseproject-dev/gcc-precommit-ci"
-        self.name = "completed-comparison-123-abc-tip-false"
+        self.name = "completed-comparison-123-abc-42-tip-false"
         self.artifact = {
             "name": self.name,
             "expired": False,
@@ -23,12 +23,12 @@ class CompletedComparisonTests(unittest.TestCase):
             "head_repository": {"full_name": self.repo},
         }
         self.job = {
-            "name": "patch_matrix (example, 123) / Record scheduled result 123-abc-tip-false",
+            "name": "patch_matrix (example, 123) / Record scheduled result 123-abc-42-tip-false",
             "labels": ["ubuntu-24.04"],
             "conclusion": "success",
         }
 
-    def lookup(self, reporting="false", tip="tip"):
+    def lookup(self, reporting="false", tip="tip", producer="42"):
         def get(url):
             path = urlsplit(url).path
             if path == "actions/artifacts":
@@ -43,21 +43,28 @@ class CompletedComparisonTests(unittest.TestCase):
             self.assertEqual(path, "actions/runs/5/jobs")
             return {"jobs": [self.job]}
 
-        return completed_run(get, self.repo, "main", "ci", "123", "abc", tip, reporting)
+        return completed_run(
+            get, self.repo, "main", "ci", "123", "abc", producer, tip, reporting
+        )
 
     def test_verified_scheduled_result_can_be_reused(self):
         for workflow in ("patchworks", "downtime-runner"):
             self.run["path"] = f".github/workflows/{workflow}.yaml"
             self.assertEqual(self.lookup(), 5)
 
+    def test_a_second_producer_for_the_same_sha_requires_a_fresh_comparison(self):
+        self.assertIsNone(self.lookup(producer="43"))
+
     def test_shadow_receipt_does_not_suppress_patchwork_publication(self):
         self.assertIsNone(self.lookup(reporting="true"))
 
     def test_apply_failure_is_a_separate_report_for_the_same_revisions_only(self):
-        self.name = self.artifact["name"] = "reported-apply-failure-123-abc-tip-false"
+        self.name = self.artifact["name"] = (
+            "reported-apply-failure-123-abc-42-tip-false"
+        )
         self.assertIsNone(self.lookup())  # Mismatched job
         self.job["name"] = (
-            "patch_matrix (example, 123) / Record application failure 123-abc-tip-false"
+            "patch_matrix (example, 123) / Record application failure 123-abc-42-tip-false"
         )
         self.assertEqual(self.lookup(), 5)
         self.assertIsNone(self.lookup(tip="later"))

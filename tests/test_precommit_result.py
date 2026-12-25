@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from precommit_result import compact_evidence, render
+from precommit_result import compact_evidence, partial_ice, render
 
 
 class ResultTests(unittest.TestCase):
@@ -29,6 +29,34 @@ class ResultTests(unittest.TestCase):
                 dict(confirmed=confirmed, unverified=unverified, complete=complete)
             )
         )
+
+    def test_partial_ice_requires_candidate_only_gaps_and_matched_board(self):
+        raw = self.root / "evidence/evidence.md"
+        gap = "- linux rv32gcv ilp32d, gfortran: no candidate results for <code>ieee.exp</code> on <code>sim</code>"
+        case = "linux rv32gcv ilp32d, gfortran <code>sim</code> <code>dg.exp</code> <code>test.f90 -O"
+        crash = f"- For review, FAIL × 1 (no matching baseline outcome): {case} (internal compiler error: Segmentation fault)</code>"
+        fail = f"- PASS → FAIL × 1: {case} (test for excess errors)</code>"
+
+        def check(gaps, details):
+            raw.write_text(f"### Incomplete test coverage\n\n{gaps}\n\n{details}\n")
+            return partial_ice(raw)
+
+        rows = crash + "\n" + fail
+        self.assertTrue(check(gap, rows))
+        for other in (
+            "- linux rv32gcv ilp32d: missing baseline raw archive",
+            "- linux rv32gcv ilp32d: missing candidate raw archive",
+            "- linux rv32gcv ilp32d, gfortran: missing complete DejaGnu summary",
+            gap.replace("sim", "other"),
+        ):
+            self.assertFalse(check(gap + "\n" + other, rows))
+        for details in (
+            crash,
+            fail,
+            rows.replace("gfortran", "gcc", 1),
+            rows.replace("sim", "other", 1),
+        ):
+            self.assertFalse(check(gap, details))
 
     def test_complete_known_failures_are_success(self):
         (self.root / "labels.txt").write_text("resolved-regressions")

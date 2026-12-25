@@ -107,6 +107,92 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.missing(), [])
         self.assertTrue(any("page=2" in r for r in self.requests))
 
+    def test_run_scoped_receipt_also_counts_for_shadow_recovery(self):
+        self.job["name"] = self.job["name"].replace("-" + "b" * 40, "-42-" + "b" * 40)
+        self.assertEqual(self.missing(), [])
+
+    def held_job(self):
+        self.run.update(conclusion="failure")
+        return dict(
+            name="patch_matrix (456-example-1, 123) / summarize / generate-issues",
+            labels=["ubuntu-24.04"],
+            conclusion="failure",
+            steps=[
+                dict(name="Update test report comment", conclusion="success"),
+                dict(name="Publish testsuite verdict", conclusion="success"),
+                dict(name="Record partial ICE for patch 123", conclusion="success"),
+                dict(
+                    name="Keep incomplete comparisons in the recovery window",
+                    conclusion="failure",
+                ),
+            ],
+        )
+
+    def past_attempts(self, ids, targets, latest=None):
+        def get(url):
+            if url.startswith("actions/artifacts?"):
+                record = self.get(url)["artifacts"][0]
+                return {
+                    "artifacts": [dict(record, workflow_run={"id": i}) for i in ids]
+                }
+            if latest and "runs/3456/jobs" in url:
+                return {"jobs": [latest]}
+            return self.get(
+                url.replace("runs/2345", "runs/1234").replace("runs/3456", "runs/1234")
+            )
+
+        return recovery.missing_targets(get, self.repo, "main", targets)
+
+    def test_hold_requires_two_distinct_hosted_ice_reports_and_preserves_links(self):
+        self.jobs = [self.held_job()]
+        for ids in [[1234], [1234, 1234]]:
+            self.assertEqual(self.past_attempts(ids, [self.target]), [self.target])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"GITHUB_STEP_SUMMARY": tmp + "/summary"}
+        ):
+            self.assertEqual(self.past_attempts([1234, 2345], [self.target]), [])
+            summary = Path(tmp + "/summary").read_text()
+            self.assertIn("Patchwork 123", summary)
+            for run in ("1234", "2345"):
+                self.assertIn("/actions/runs/" + run, summary)
+
+    def test_new_missing_evidence_still_gets_retried_after_two_ice_reports(self):
+        self.jobs = [self.held_job()]
+        latest = self.held_job()
+        latest["steps"][2]["conclusion"] = "skipped"
+        self.assertEqual(
+            self.past_attempts([2345, 3456, 1234], [self.target], latest), [self.target]
+        )
+
+    def test_held_attempts_do_not_starve_new_patches_or_hide_infrastructure_errors(
+        self,
+    ):
+        job = self.held_job()
+        self.jobs = [job]
+        fresh = dict(patch_id="124", patch_name="other")
+        for mapping, key, value in (
+            (job["steps"][2], "conclusion", "skipped"),
+            (job["steps"][2], "name", "Record partial ICE for patch 124"),
+        ):
+            with patch.dict(mapping, {key: value}):
+                self.assertEqual(
+                    self.past_attempts([1234, 2345], [self.target, fresh]),
+                    [fresh, self.target],
+                )
+        for mapping, key, value in (
+            (job, "labels", ["self-hosted"]),
+            (job["steps"][0], "conclusion", "failure"),
+            (job["steps"][1], "conclusion", "skipped"),
+            (job["steps"][3], "conclusion", "skipped"),
+            (self.run, "path", ".github/workflows/patchworks.yaml"),
+            (self.run, "event", "workflow_dispatch"),
+            (self.run, "conclusion", "cancelled"),
+        ):
+            with self.subTest(key=key, value=value), patch.dict(mapping, {key: value}):
+                self.assertEqual(
+                    self.past_attempts([1234, 2345], [self.target]), [self.target]
+                )
+
     def test_source_must_be_unique_usable_and_from_this_run(self):
         now = datetime(2026, 12, 19, tzinfo=timezone.utc)
         baseline = "a" * 40

@@ -23,8 +23,10 @@ def entries(get, endpoint, field, **query):
             break
 
 
-def completed_run(get, repo, ref, revision, patch, baseline, tip, reporting):
-    key = f"{patch}-{baseline}-{tip}-{reporting}"
+def completed_run(
+    get, repo, ref, revision, patch, baseline, baseline_run, tip, reporting
+):
+    key = f"{patch}-{baseline}-{baseline_run}-{tip}-{reporting}"
     for prefix, job in (
         ("completed-comparison", "Record scheduled result"),
         ("reported-apply-failure", "Record application failure"),
@@ -83,6 +85,7 @@ def main():
             os.environ["GITHUB_SHA"],
             os.environ["PATCH_ID"],
             os.environ["BASELINE"],
+            os.environ["BASELINE_RUN"],
             os.environ["TIP"],
             os.environ["PATCHWORK_REPORTING_ENABLED"],
         )

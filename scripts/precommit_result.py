@@ -161,6 +161,51 @@ def render(root, comparison_ok, aggregate_ok, evidence_ok):
     return state, description, ",".join(sorted(labels))
 
 
+# Keep the default retry policy unless every coverage gap is a missing
+# candidate driver and the affected board/tool has both an ICE and a
+# verified regression. Match the pinned formatter before comment trimming.
+DRIVER_GAP = re.compile(
+    r"- ((?:linux|newlib) \w+ \w+, (?:gcc|g\+\+|gfortran)): "
+    r"no candidate results for <code>[^<]+</code> on (<code>[^<]+</code>)"
+)
+
+
+def partial_ice(path):
+    with path.open() as stream:
+        for line in stream:
+            if line.strip() == "### Incomplete test coverage":
+                break
+        else:
+            return False
+        if next(stream, "").strip():
+            return False
+        affected = set()
+        for line in stream:
+            if not line.strip():
+                break
+            match = DRIVER_GAP.fullmatch(line.rstrip())
+            if not match:
+                return False
+            affected.add(" ".join(match.groups()))
+        if not affected:
+            return False
+
+        crashes = set()
+        failures = set()
+        for line in stream:
+            if match := TRANSITION.fullmatch(line.rstrip()):
+                failures.add(match[3])
+            if "(internal compiler error:" in line and line.startswith(
+                ("- For review, FAIL × ", "- PASS → FAIL × ")
+            ):
+                for board in affected:
+                    if f": {board} " in line:
+                        crashes.add(board)
+            if affected <= crashes & failures:
+                return True
+    return False
+
+
 if __name__ == "__main__":
     state, description, labels = render(
         Path.cwd(),
@@ -168,8 +213,17 @@ if __name__ == "__main__":
         os.environ["AGGREGATE_STEP"] == "success",
         os.environ["EVIDENCE_STEP"] == "success",
     )
+    ice = (
+        state == "fail"
+        and "invalid" in labels.split(",")
+        and "build-failure" not in labels.split(",")
+        and os.environ["COMPARISON_JOB"] == "success"
+        and os.environ["AGGREGATE_STEP"] == "success"
+        and partial_ice(Path("evidence/evidence.md"))
+    )
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(
+            f"partial_ice={str(ice).lower()}",
             f"state={state}",
             f"description={description}",
             f"labels={labels}",

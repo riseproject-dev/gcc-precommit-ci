@@ -171,6 +171,7 @@ jobs:
       patch_name: ${{ matrix.patch_name }}
       patch_id: ${{ matrix.patch_id }}
       baseline_hash: ${{ needs.init-submodules.outputs.baseline_hash }}
+      baseline_run_id: ${{ needs.init-submodules.outputs.baseline_run_id }}
       tot_hash: ${{ needs.init-submodules.outputs.tot_hash }}
       original_patch_issue_num: ${{ inputs.original_patch_issue_num }}
     secrets: inherit
