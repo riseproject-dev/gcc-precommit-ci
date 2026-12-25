@@ -56,7 +56,7 @@ per run up to yesterday at noon. A fresh installation starts one day before
 that cutoff. The last successful `downtime_runner_success` artifact holds
 the next start time. Check the window and the final `checkpoint` job when a
 scan stalls. A failed download, cancelled run or failed matrix leaves the
-old checkpoint in place. An incomplete comparison also blocks the checkpoint.
+old checkpoint in place. An incomplete comparison blocks the checkpoint for that run.
 A confirmed regression with complete evidence can advance it.
 
 Each batch tests at most four patches sequentially. A partial batch leaves
@@ -73,6 +73,23 @@ whether the patch was handled. Live polling still matches the exact comparison.
 An artifact alone, an in-progress job or a Staging run cannot satisfy recovery.
 With scheduled publication enabled, missing Patchwork checks still need
 recovery. Manual runs and explicit reruns remain available.
+
+### Repeated compiler crashes during shadow recovery
+
+Recovery schedules untested patches before retries of reported incomplete
+comparisons. It leaves the original series prerequisites intact. If the two
+most recent reported holds for a Patchwork ID come from distinct scheduled
+recovery runs and both have a successful `Record partial ICE` step, the next
+scan lists both run links in its job summary and sets that patch aside for
+manual review. Earlier reports without the step only affect queue order.
+
+The step requires a published GitHub report, a verified regression and an
+internal compiler error on every board and language with missing candidate
+test drivers. Missing archives, incomplete DejaGnu summaries and other
+coverage gaps remain retryable. The issue stays open with its failure and
+incomplete coverage visible. No successful comparison receipt is created.
+Use `Patchworks` with the patch ID to retest. Live polls, manual replays and
+recovery with Patchwork publication enabled do not use this exception.
 
 ## Shadow And Production Modes
 

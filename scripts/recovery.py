@@ -124,33 +124,84 @@ def terminal_job(job, patch_id):
     )
 
 
+def held_comparison(job, patch_id):
+    """Return the ICE marker for a reported hold, or None for other jobs."""
+    if (
+        job["labels"] != ["ubuntu-24.04"]
+        or job["conclusion"] != "failure"
+        or not job["name"].endswith(f", {patch_id}) / summarize / generate-issues")
+    ):
+        return None
+    steps = {step["name"]: step["conclusion"] for step in job["steps"]}
+    if (
+        steps.get("Update test report comment") == "success"
+        and steps.get("Publish testsuite verdict") == "success"
+        and steps.get("Keep incomplete comparisons in the recovery window") == "failure"
+    ):
+        return steps.get(f"Record partial ICE for patch {patch_id}") == "success"
+    return None
+
+
+def defer_patch(repo, patch_id, runs):
+    links = " ".join(
+        f"https://github.com/{repo}/actions/runs/{run_id}" for run_id in runs
+    )
+    message = (
+        f"Patchwork {patch_id} needs manual review. Two recovery runs reported "
+        f"compiler crashes with incomplete coverage. Retry with Patchworks. {links}"
+    )
+    print(f"::warning::{message}")
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as output:
+            print(f"- {message}", file=output)
+
+
 def missing_targets(get, repo, branch, targets):
     """Shadow recovery asks if the patch was handled, independently of today's tip."""
 
     @cache
     def jobs(run_id):
-        if not scheduled(get(f"actions/runs/{run_id}"), repo, branch):
-            return []
-        return list(
+        run = get(f"actions/runs/{run_id}")
+        if not scheduled(run, repo, branch):
+            return False, []
+        return run["path"] == DOWNTIME and run["conclusion"] == "failure", list(
             entries(get, f"actions/runs/{run_id}/jobs", "jobs", filter="latest")
         )
 
     missing = []
+    retries = []
     for target in targets:
         name = target["patch_name"] + "-downloaded-patches"
         patch_id = target["patch_id"]
+        held = {}
         # The artifact is only an index into candidate runs. Neither its
         # presence nor its contents can certify a result.
         for artifact in entries(get, "actions/artifacts", "artifacts", name=name):
             if artifact["expired"] or artifact["name"] != name:
                 continue
             run_id = artifact["workflow_run"]["id"]
-            if any(terminal_job(job, patch_id) for job in jobs(run_id)):
+            failed_recovery, history = jobs(run_id)
+            if any(terminal_job(job, patch_id) for job in history):
                 print(f"Patch {patch_id} already handled in scheduled run {run_id}")
                 break
+            if failed_recovery:
+                for job in history:
+                    marker = held_comparison(job, patch_id)
+                    if marker is not None:
+                        held[run_id] = marker
+                        break
         else:
-            missing.append(target)
-    return missing
+            # Require the two latest reported holds to agree. A new missing
+            # baseline must still be retried even after older compiler crashes.
+            recent = sorted(held, reverse=True)[:2]
+            if len(recent) == 2 and all(held[r] for r in recent):
+                defer_patch(repo, patch_id, recent)
+            elif held:
+                retries.append(target)
+            else:
+                missing.append(target)
+    # Give untested series a turn before retrying the same four prefixes.
+    return missing + retries
 
 
 def main():

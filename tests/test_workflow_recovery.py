@@ -598,6 +598,35 @@ class WorkflowRecoveryTests(unittest.TestCase):
                     self.assertFalse(evaluate(expression, failed))
         self.assertFalse(evaluate(expression, base, cancelled=True))
 
+    def test_ice_marker_is_only_written_after_scheduled_shadow_reporting(self):
+        block = named_step(
+            WORKFLOWS / "generate-precommit-summary.yaml",
+            "Record partial ICE for patch ${{ inputs.patch_id }}",
+        )
+        expression = re.search(r"\$\{\{.*?\}\}", block, re.DOTALL)[0]
+        expression = " ".join(expression.split())
+        valid = {
+            "success()": True,
+            "github.workflow": "Downtime-Runner",
+            "github.event_name": "schedule",
+            "github.run_attempt": 1,
+            "env.PATCHWORK_REPORTING_ENABLED": "false",
+            "steps.publish.outcome": "success",
+            "steps.verdict.outputs.partial_ice": "true",
+        }
+        self.assertTrue(evaluate(expression, valid))
+        for field, value in (
+            ("success()", False),
+            ("github.workflow", "Patchworks"),
+            ("github.event_name", "workflow_dispatch"),
+            ("github.run_attempt", 2),
+            ("env.PATCHWORK_REPORTING_ENABLED", "true"),
+            ("steps.publish.outcome", "skipped"),
+            ("steps.verdict.outputs.partial_ice", "false"),
+        ):
+            with self.subTest(field=field):
+                self.assertFalse(evaluate(expression, {**valid, field: value}))
+
     def test_incomplete_comparisons_hold_recovery_without_hiding_new_failures(self):
         step = named_step(
             WORKFLOWS / "generate-precommit-summary.yaml",

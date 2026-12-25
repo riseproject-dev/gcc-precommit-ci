@@ -445,6 +445,16 @@ jobs:
         run: |
           python scripts/post_check_to_patchworks.py -event "$GITHUB_EVENT_NAME" -repo "$PRECOMMIT_REPOSITORY" -pid "$PATCH_ID" -desc "$DESCRIPTION" -iid "$TEST_REPORT" -state "$STATE" -context test -token "$PATCHWORK_TOKEN"
 
+      # The hosted step is visible in the jobs API. Never issue a completion
+      # receipt for missing coverage, even after a confirmed regression.
+      - name: Record partial ICE for patch ${{ inputs.patch_id }}
+        if: >-
+          ${{ success() && github.workflow == 'Downtime-Runner' &&
+              github.event_name == 'schedule' && github.run_attempt == 1 &&
+              env.PATCHWORK_REPORTING_ENABLED != 'true' &&
+              steps.publish.outcome == 'success' && steps.verdict.outputs.partial_ice == 'true' }}
+        run: echo "Candidate compiler crashed with incomplete coverage for Patchwork $PATCH_ID."
+
       - name: Keep incomplete comparisons in the recovery window
         if: ${{ github.workflow == 'Downtime-Runner' && contains(steps.verdict.outputs.labels, 'invalid') }}
         run: |
