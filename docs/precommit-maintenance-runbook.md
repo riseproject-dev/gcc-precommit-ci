@@ -18,8 +18,12 @@ Review the most recent `Patchworks` workflow on every on-call pass:
    expiry, disk pressure, or rate limiting before treating them as patch
    failures.
 4. Confirm the reported baseline issue is a RISE post-commit issue carrying
-   `valid-baseline`, and that all result links point to
-   `riseproject-dev/gcc-precommit-ci`.
+   `valid-baseline`. Check that all baseline sum links use the production
+   run in the issue's `Associated run is` line. Candidate sums come from
+   the current pre-commit run. A second trunk build of the same GCC revision
+   can have different results. Never mix artifacts across the two runs.
+   For a manual replay, request a GCC revision with a valid baseline issue.
+   The selector uses the newest eligible issue for that revision.
 
 Queue a GCC Patchwork patch when its own subject identifies RISC-V or its diff
 changes a RISC-V target path. Polling, staging, manual patch IDs and downtime
@@ -38,8 +42,8 @@ hour, and includes the usual 15-minute overlap. A long outage splits at noon
 UTC yesterday. Check the downtime scan for the earlier period.
 
 If a poll reuses a result, follow the run link in `previous-comparison`.
-The patch ID, baseline, trunk tip, workflow revision and publication mode
-must match. A `reported-apply-failure` artifact means both revisions rejected
+The patch ID, baseline SHA and run ID, trunk tip, workflow revision and
+publication mode must match. A `reported-apply-failure` artifact means both revisions rejected
 the patch and the hosted job reported it. No build ran. To retry the same
 inputs, use a manual dispatch or rerun the original workflow.
 

@@ -13,6 +13,8 @@ on:
         required: false
         type: string
     outputs:
+        baseline_run_id:
+          value: ${{ jobs.init-submodules.outputs.baseline_run_id }}
         baseline_hash:
           value: ${{ jobs.init-submodules.outputs.baseline_hash }}
         tot_hash:
@@ -45,17 +47,8 @@ jobs:
         id: baseline-hash
         env:
           REQUESTED_BASELINE: ${{ inputs.baseline_hash }}
-          POSTCOMMIT_TOKEN: ${{ secrets.RISE_CI_READ_TOKEN }}
-        run: |
-          if [[ -n "$REQUESTED_BASELINE" ]]; then
-            baseline=$REQUESTED_BASELINE
-          else
-            : "${POSTCOMMIT_TOKEN:?RISE_CI_READ_TOKEN is required to read baseline issues}"
-            python ./scripts/get_baseline_hash.py -repo "$POSTCOMMIT_REPOSITORY" -token "$POSTCOMMIT_TOKEN"
-            baseline=$(cat baseline.txt)
-          fi
-          [[ "$baseline" =~ ^[0-9a-fA-F]{7,40}$ ]]
-          echo "baseline_hash=$baseline" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ secrets.RISE_CI_READ_TOKEN }}
+        run: python ../scripts/select_baseline.py
 
       - name: Retrieve cache
         id: retrieve-cache
@@ -159,4 +152,5 @@ jobs:
 
     outputs:
       baseline_hash: ${{ steps.checkout-baseline.outputs.baseline_hash }}
+      baseline_run_id: ${{ steps.baseline-hash.outputs.baseline_run_id }}
       tot_hash: ${{ steps.tot-hash.outputs.tot_hash }}

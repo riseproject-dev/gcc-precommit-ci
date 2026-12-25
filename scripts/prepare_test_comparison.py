@@ -89,13 +89,12 @@ def gh_api(args, output=subprocess.PIPE):
             sleep(1)
 
 
-def collect(name, repo, run_id, storage):
+def collect(name, repo, run_id, storage, *, baseline):
     endpoint = f"repos/{repo}/actions"
     query = urlencode({"name": name, "per_page": 100})
-    scope = f"/runs/{run_id}" if run_id else ""
     lines = gh_api(
         [
-            f"{endpoint}{scope}/artifacts?{query}",
+            f"{endpoint}/runs/{run_id}/artifacts?{query}",
             "--paginate",
             "--jq",
             ".artifacts[] | @json",
@@ -108,7 +107,8 @@ def collect(name, repo, run_id, storage):
     if len(matches) != 1:
         raise ValueError("Expected one unexpired artifact matching this build")
     record = matches[0]
-    origin = run_id or record["workflow_run"]["id"]
+    if (record.get("workflow_run") or {}).get("id", run_id) != run_id:
+        raise ValueError("Artifact belongs to another workflow run")
     if not (0 < record["size_in_bytes"] <= MAX_ARCHIVE):
         raise ValueError("Empty or oversized Actions artifact")
     with TemporaryDirectory(dir=storage) as tmp:
@@ -117,9 +117,9 @@ def collect(name, repo, run_id, storage):
             gh_api([f"{endpoint}/artifacts/{record['id']}/zip"], output)
         extracted = tmp / "result"
         extracted.mkdir()
-        unpack_archive(tmp / "archive.zip", extracted, name, baseline=run_id is None)
+        unpack_archive(tmp / "archive.zip", extracted, name, baseline=baseline)
         (extracted / "source.json").write_text(
-            json.dumps({"id": record["id"], "run_id": int(origin), "repository": repo})
+            json.dumps({"id": record["id"], "run_id": run_id, "repository": repo})
         )
         extracted.rename(storage / name)
 
@@ -189,11 +189,9 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         parser.error("expected a full GCC SHA")
     if args.operation == "collect" and (
-        not args.repo or (args.role == "candidate") != bool(args.run_id)
+        not args.repo or not args.run_id or args.run_id < 1
     ):
-        parser.error(
-            "specify a repository for each collection and a workflow run ID for the candidate"
-        )
+        parser.error("specify the repository and producing run ID for both collections")
     groups = artifact_groups(json.loads(MATRIX.read_text()), args.role, args.revision)
     storage = Path(f"{args.role}-sums")
     storage.mkdir(exist_ok=True)
@@ -209,7 +207,9 @@ def main():
         parser.error(f"{storage} contains results from an earlier collection")
     for name in groups:
         try:
-            collect(name, args.repo, args.run_id, storage)
+            collect(
+                name, args.repo, args.run_id, storage, baseline=args.role == "baseline"
+            )
         except (
             ValueError,
             OSError,

@@ -13,6 +13,9 @@ on:
       patch_name:
         required: true
         type: string
+      baseline_run_id:
+        required: true
+        type: string
       baseline_hash:
         required: true
         type: string
@@ -77,7 +80,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RISE_CI_READ_TOKEN }}
           BASELINE: ${{ inputs.baseline_hash }}
-        run: python ../scripts/prepare_test_comparison.py collect baseline "$BASELINE" --repo "$POSTCOMMIT_REPOSITORY"
+          BASELINE_RUN: ${{ inputs.baseline_run_id }}
+        run: python ../scripts/prepare_test_comparison.py collect baseline "$BASELINE" --repo "$POSTCOMMIT_REPOSITORY" --run-id "$BASELINE_RUN"
 
       - name: Collect patch sums from this run
         env:

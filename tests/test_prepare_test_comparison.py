@@ -45,10 +45,10 @@ class ComparisonInputs(unittest.TestCase):
 
     def test_collects_only_sums_from_the_selected_producer(self):
         name = "gcc-linux-rv64gcv-lp64d-" + "a" * 40 + "-multilib-sum-files"
-        for run in [None, 42]:
-            prefix = "sum_files/" if run is None else ""
+        for baseline in [True, False]:
+            prefix = "sum_files/" if baseline else ""
             sums = archive({prefix + "gcc.sum": b"PASS: test\n", "../unexpected": b"x"})
-            outer = archive({name + ".zip": sums}) if run is None else sums
+            outer = archive({name + ".zip": sums}) if baseline else sums
             record = dict(
                 id=2,
                 workflow_run=dict(id=42),
@@ -56,19 +56,18 @@ class ComparisonInputs(unittest.TestCase):
                 expired=False,
                 size_in_bytes=len(outer),
             )
-            with self.subTest(run=run), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(baseline=baseline), tempfile.TemporaryDirectory() as tmp:
                 storage = Path(tmp)
 
                 def api(args, output=None):
                     if output is None:
-                        scope = "/runs/42/artifacts?" if run else "/actions/artifacts?"
-                        self.assertIn(scope, args[0])
+                        self.assertIn("/runs/42/artifacts?", args[0])
                         return json.dumps(record).encode()
                     self.assertTrue(args[0].endswith("/artifacts/2/zip"))
                     output.write(outer)
 
                 with patch.object(prep, "gh_api", side_effect=api):
-                    prep.collect(name, "rise/repo", run, storage)
+                    prep.collect(name, "rise/repo", 42, storage, baseline=baseline)
                 dest = storage / name
                 self.assertEqual(
                     sorted(p.name for p in dest.iterdir()), ["gcc.sum", "source.json"]
@@ -86,14 +85,19 @@ class ComparisonInputs(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp)
-            for rows in ([dict(record, expired=True)], [record, record], []):
+            for rows in (
+                [dict(record, expired=True)],
+                [record, record],
+                [dict(record, workflow_run=dict(id=43))],
+                [],
+            ):
                 with self.subTest(rows=rows), patch.object(
                     prep,
                     "gh_api",
                     return_value=b"\n".join(json.dumps(r).encode() for r in rows),
                 ):
                     with self.assertRaises(ValueError):
-                        prep.collect(name, "rise/repo", None, dest)
+                        prep.collect(name, "rise/repo", 42, dest, baseline=True)
                     self.assertEqual(list(dest.iterdir()), [])
 
             def missing(args, output=None):
@@ -104,7 +108,7 @@ class ComparisonInputs(unittest.TestCase):
             with patch.object(prep, "gh_api", side_effect=missing), self.assertRaises(
                 ValueError
             ):
-                prep.collect(name, "rise/repo", None, dest)
+                prep.collect(name, "rise/repo", 42, dest, baseline=True)
             self.assertEqual(list(dest.iterdir()), [])
 
 

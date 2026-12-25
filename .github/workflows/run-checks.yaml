@@ -9,6 +9,9 @@ on:
       patch_name:
         required: true
         type: string
+      baseline_run_id:
+        required: true
+        type: string
       baseline_hash: # Baseline gcc hash
         required: true
         type: string
@@ -22,7 +25,7 @@ on:
 # Polling and downtime recovery can discover the same Patchwork revision.
 # Manual and staging runs get their own group, even for the same inputs.
 concurrency:
-  group: precommit-patch-${{ github.event_name == 'schedule' && github.workflow != 'Staging' && 'scheduled' || github.run_id }}-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ github.sha }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' }}
+  group: precommit-patch-${{ github.event_name == 'schedule' && github.workflow != 'Staging' && 'scheduled' || github.run_id }}-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.baseline_run_id }}-${{ inputs.tot_hash }}-${{ github.sha }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' }}
   cancel-in-progress: false
 
 env:
@@ -54,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE: ${{ inputs.baseline_hash }}
+          BASELINE_RUN: ${{ inputs.baseline_run_id }}
           TIP: ${{ inputs.tot_hash }}
         run: python3 scripts/completed_comparison.py
 
@@ -634,6 +638,7 @@ jobs:
       issues: write
     uses: ./.github/workflows/generate-precommit-summary.yaml
     with:
+      baseline_run_id: ${{ inputs.baseline_run_id }}
       patch_name: ${{ inputs.patch_name }}
       patch_id: ${{ inputs.patch_id }}
       baseline_hash: ${{ inputs.baseline_hash }}
@@ -649,7 +654,7 @@ jobs:
   # A reported failure on both GCC revisions ends the run before any build.
   # Keep its receipt distinct from a successful testsuite comparison.
   record-apply-failure:
-    name: Record application failure ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
+    name: Record application failure ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.baseline_run_id }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
     needs: [lint, apply]
     if: >-
       ${{ success() && github.event_name == 'schedule' && github.workflow != 'Staging' &&
@@ -661,14 +666,14 @@ jobs:
         run: printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > result.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: reported-apply-failure-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
+          name: reported-apply-failure-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.baseline_run_id }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
           path: result.txt
           if-no-files-found: error
           overwrite: true
           retention-days: 90
 
   record-result:
-    name: Record scheduled result ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
+    name: Record scheduled result ${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.baseline_run_id }}-${{ inputs.tot_hash }}-${{ vars.PATCHWORK_REPORTING_ENABLED == 'true' && 'true' || 'false' }}
     needs: [lint, apply, initialize-build-test-comments, cmreg-linux-sh, creg-sh, summarize]
     if: >-
       ${{ !cancelled() && github.event_name == 'schedule' && github.workflow != 'Staging' &&
@@ -685,7 +690,7 @@ jobs:
       - name: Upload completion record
         uses: actions/upload-artifact@v4
         with:
-          name: completed-comparison-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
+          name: completed-comparison-${{ inputs.patch_id }}-${{ inputs.baseline_hash }}-${{ inputs.baseline_run_id }}-${{ inputs.tot_hash }}-${{ env.PATCHWORK_REPORTING_ENABLED }}
           path: result.txt
           if-no-files-found: error
           overwrite: true

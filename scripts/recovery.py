@@ -111,7 +111,7 @@ def terminal_job(job, patch_id):
         return False
     name = job["name"]
     if re.search(
-        rf" / Record (?:scheduled result|application failure) {patch_id}-[a-f0-9]{{40}}-[a-f0-9]{{40}}-false$",
+        rf" / Record (?:scheduled result|application failure) {patch_id}-[a-f0-9]{{40}}-(?:[1-9][0-9]*-)?[a-f0-9]{{40}}-false$",
         name,
     ):
         return True
