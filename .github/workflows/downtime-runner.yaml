@@ -136,6 +136,8 @@ jobs:
           retention-days: 90
 
   patch_matrix:
+    # Keep the ID visible to recovery.py even when GitHub truncates long subjects.
+    name: patch_matrix (recovery, ${{ matrix.patch_id }})
     needs: [check_last_runner, fetch_patches, init-submodules]
     strategy:
       fail-fast: false

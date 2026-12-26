@@ -147,13 +147,24 @@ class RecoveryTests(unittest.TestCase):
         self.jobs = [self.held_job()]
         for ids in [[1234], [1234, 1234]]:
             self.assertEqual(self.past_attempts(ids, [self.target]), [self.target])
+        # A new recovery run must still pair with a report from the old matrix.
+        workflow = (
+            (ROOT / recovery.DOWNTIME).read_text().split("\n  patch_matrix:\n")[1]
+        )
+        template = "patch_matrix (recovery, ${{ matrix.patch_id }})"
+        self.assertIn(f"    name: {template}\n", workflow)
+        latest = self.held_job()
+        prefix = template.replace("${{ matrix.patch_id }}", self.target["patch_id"])
+        latest["name"] = f"{prefix} / summarize / generate-issues"
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ, {"GITHUB_STEP_SUMMARY": tmp + "/summary"}
         ):
-            self.assertEqual(self.past_attempts([1234, 2345], [self.target]), [])
+            self.assertEqual(
+                self.past_attempts([1234, 3456], [self.target], latest), []
+            )
             summary = Path(tmp + "/summary").read_text()
             self.assertIn("Patchwork 123", summary)
-            for run in ("1234", "2345"):
+            for run in ("1234", "3456"):
                 self.assertIn("/actions/runs/" + run, summary)
 
     def test_new_missing_evidence_still_gets_retried_after_two_ice_reports(self):
