@@ -136,6 +136,54 @@ class ResultTests(unittest.TestCase):
         self.assertIn("incomplete coverage", description)
         self.assertEqual(labels, "build-failure,invalid,new-regressions")
 
+    def test_failed_worker_blocks_success_without_hiding_verified_regressions(self):
+        self.assertEqual(
+            render(self.root, True, True, True, workers_ok=False)[::2],
+            ("warning", "invalid"),
+        )
+        self.set_verdict(confirmed=1)
+        self.assertEqual(
+            render(self.root, True, True, True, workers_ok=False)[::2],
+            ("fail", "invalid,new-regressions"),
+        )
+
+    def test_large_issue_keeps_gaps_examples_and_counts_without_trimming_the_artifact(
+        self,
+    ):
+        row = "- PASS → FAIL × 2: linux rv64gcv lp64d, gfortran <code>sim</code> <code>rvv.exp</code> <code>case.f90</code>"
+        diagnostic = row.replace(
+            "case.f90", "case.f90 (internal compiler error: example)"
+        )
+        raw = (
+            "Revision\n\n### Incomplete test coverage\n\n- missing driver\n\n"
+            + (row + "\n") * 500
+            + diagnostic
+        )
+        source = self.root / "evidence/evidence.md"
+        source.write_text(raw)
+        self.set_verdict(confirmed=1002, complete=False)
+        (self.root / "temp_comment.md").write_text(
+            "title\n---\n" + "legacy row\n" * 1000
+        )
+        state, _, labels = render(self.root, True, True, True)
+        self.assertEqual((state, labels), ("fail", "invalid,new-regressions"))
+        text = (self.root / "comment.md").read_text()
+        self.assertLess(len(text), 2000)
+        for label in (
+            "missing driver",
+            "case.f90",
+            "gfortran · 1,002",
+            "internal compiler error",
+            "summary and log artifacts",
+        ):
+            self.assertIn(label, text)
+        self.assertEqual(source.read_text(), raw)
+        self.assertNotIn("gfortran · 1,002", compact_evidence(raw, 1003))
+        # No coverage section, and the first row must still count.
+        self.assertIn(
+            "gfortran · 1,000", compact_evidence("OK\n\n" + (row + "\n") * 500, 1000)
+        )
+
     def test_incomplete_inputs_never_report_success(self):
         for flags in ((False, True, True), (True, False, True), (True, True, False)):
             with self.subTest(flags=flags):

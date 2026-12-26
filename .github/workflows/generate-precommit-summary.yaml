@@ -7,6 +7,9 @@ on:
         description: Full testsuite evidence and successful reporting for this patch
         value: ${{ jobs.generate-issues.outputs.complete }}
     inputs:
+      workers_ok:
+        required: true
+        type: boolean
       patch_id:
         required: true
         type: string
@@ -339,6 +342,7 @@ jobs:
       - name: Determine testsuite verdict
         id: verdict
         env:
+          WORKERS_OK: ${{ inputs.workers_ok }}
           COMPARISON_JOB: ${{ needs.compare-artifacts.result }}
           AGGREGATE_STEP: ${{ steps.aggregate.outcome }}
           EVIDENCE_STEP: ${{ steps.evidence.outcome }}
@@ -348,6 +352,8 @@ jobs:
         env:
           ADDITIONAL_INFO: ${{ inputs.additional_info }}
           EVIDENCE_ID: ${{ needs.compare-artifacts.outputs.evidence_artifact_id }}
+          SUMMARIES_ID: ${{ needs.compare-artifacts.outputs.summaries_artifact_id }}
+          CURRENT_ID: ${{ needs.compare-artifacts.outputs.current_logs_artifact_id }}
         run: |
           # Max comment length is 65536. Allocate 1536 for extra statements
           head -c 64000 comment.md > trimmed_comment.md
@@ -367,6 +373,10 @@ jobs:
           printf "\n### Testsuite download links\n\n" >> trimmed_comment.md
           if [[ "$EVIDENCE_ID" =~ ^[0-9]+$ ]]; then
             printf '[Complete comparison evidence](%s/%s/actions/runs/%s/artifacts/%s)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$EVIDENCE_ID" >> trimmed_comment.md
+          fi
+          if [[ "$SUMMARIES_ID" =~ ^[0-9]+$ && "$CURRENT_ID" =~ ^[0-9]+$ ]]; then
+            artifacts="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts"
+            printf '[Filtered summaries](%s/%s) · [Current logs](%s/%s)\n\n' "$artifacts" "$SUMMARIES_ID" "$artifacts" "$CURRENT_ID" >> trimmed_comment.md
           fi
           printf "Please check the Additional Information Build Targets section to see which testsuite log to look at. If you cannot download the artifacts or get a 404 error, you may need to sign in to github first.\n\n" >> trimmed_comment.md
           if [[ -f debug-links.md ]]; then cat debug-links.md >> trimmed_comment.md; fi
@@ -408,7 +418,7 @@ jobs:
             if (additions.length) await github.rest.issues.addLabels({...params, labels: additions});
             const managed = ['new-regressions', 'resolved-regressions', 'invalid', 'testsuite-failure'];
             // The build reporter also manages build-failure. Keep its evidence on an incomplete rerun.
-            if (!wanted.has('invalid')) managed.push('build-failure');
+            if (!wanted.has('invalid')) managed.push('build-failure', 'source-restore-failure');
             for (const name of managed) {
               if (current.has(name) && !wanted.has(name)) await github.rest.issues.removeLabel({...params, name});
             }

@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import re
 
@@ -17,6 +18,8 @@ TRANSITION = re.compile(
 
 def compact_evidence(details, confirmed):
     """Show an identical list of failures once with every affected board."""
+    if len(details) > 6000:
+        return summarize_large_report(details, confirmed)
     lines = details.split("\n")
     rows = {}
     total = 0
@@ -58,6 +61,55 @@ def compact_evidence(details, confirmed):
     return compact if len(compact) < len(details) else details
 
 
+def summarize_large_report(details, confirmed):
+    """Keep coverage gaps and representative diagnostics above the artifact links."""
+    header, _, rows = details.partition("\n\n- ")
+    # The first list may contain gaps, followed by a blank line and the results.
+    if header.endswith("### Incomplete test coverage"):
+        gaps, _, rows = rows.partition("\n\n")
+        header += "\n\n- " + gaps
+    elif rows:
+        rows = "- " + rows
+    if len(header) > 2400:
+        header = (
+            "\n".join(header[:2300].splitlines()[:-1])
+            + "\n\nAdditional details are in the evidence artifact."
+        )
+    counts = Counter()
+    examples = {}
+    crash = None
+    for line in rows.splitlines():
+        if match := TRANSITION.fullmatch(line):
+            target = match[3].split(" <code>", 1)[0]
+            counts[target] += int(match[1])
+            examples.setdefault(target, match[5])
+        if (
+            not crash
+            and "(internal compiler error:" in line
+            and line.startswith(("- For review, FAIL × ", "- PASS → FAIL × "))
+        ):
+            crash = line
+
+    parts = [header]
+    if counts and sum(counts.values()) == confirmed:
+        parts.append("### Verified transitions by target and compiler")
+        parts.extend(f"- {name} · {count:,}" for name, count in counts.most_common())
+        parts.append("### Examples")
+        parts.extend(
+            f"- {name} · {examples[name]}"
+            for name, _ in counts.most_common(3)
+            if len(examples[name]) <= 500
+        )
+    elif confirmed:
+        parts.append("See the full comparison for the verified transitions.")
+    if crash and len(crash) <= 700:
+        parts.extend(["### Observed compiler diagnostic", crash])
+    parts.append(
+        "The evidence artifact contains the full comparison and links to the raw results."
+    )
+    return "\n\n".join(parts)
+
+
 def read_evidence(directory):
     result = json.loads((directory / "verdict.json").read_text())
     if not isinstance(result, dict) or type(result.get("complete")) is not bool:
@@ -71,10 +123,14 @@ def read_evidence(directory):
     return result, details
 
 
-def render(root, comparison_ok, aggregate_ok, evidence_ok):
+def render(root, comparison_ok, aggregate_ok, evidence_ok, *, workers_ok=True):
     labels = set()
     details = []
-    incomplete = not comparison_ok
+    incomplete = not comparison_ok or not workers_ok
+    if not workers_ok:
+        details.append(
+            "One or more targets did not finish successfully. Check the build status and the run logs."
+        )
     if not comparison_ok:
         details.append("The comparison job did not finish successfully.")
 
@@ -144,7 +200,11 @@ def render(root, comparison_ok, aggregate_ok, evidence_ok):
         state = "success"
         description = "Complete testsuite comparison found no new regressions"
 
-    if legacy:
+    if len(legacy) > 4000:
+        details.append(
+            "The filtered report is available in the summary and log artifacts."
+        )
+    elif legacy:
         # The shared aggregate includes cases with no comparable prior outcome.
         legacy = legacy.replace("|New Failures|gcc|", "|Newly observed results|gcc|")
         legacy = legacy.replace(
@@ -212,11 +272,13 @@ if __name__ == "__main__":
         os.environ["COMPARISON_JOB"] == "success",
         os.environ["AGGREGATE_STEP"] == "success",
         os.environ["EVIDENCE_STEP"] == "success",
+        workers_ok=os.environ["WORKERS_OK"] == "true",
     )
     ice = (
         state == "fail"
         and "invalid" in labels.split(",")
         and "build-failure" not in labels.split(",")
+        and os.environ["WORKERS_OK"] == "true"
         and os.environ["COMPARISON_JOB"] == "success"
         and os.environ["AGGREGATE_STEP"] == "success"
         and partial_ice(Path("evidence/evidence.md"))
