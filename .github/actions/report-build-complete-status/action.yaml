@@ -59,6 +59,21 @@ runs:
           python scripts/update_issue_status.py -token ${{ inputs.github_token }} -state 'Success' -comment ${{ inputs.build_comment_id }} -target ${{ inputs.target }} -check 'Build GCC' -repo '${{ inputs.repository }}' -baseline $HASH
           printf "\n[Additional information](${{ inputs.additional_info }})\n" >> comment.md
 
+      - name: Report source restoration failure
+        if: ${{ inputs.build_status == 'source-failure' }}
+        shell: bash
+        working-directory: riscv-gnu-toolchain
+        env:
+          GH_TOKEN: ${{ inputs.github_token }}
+          TARGET: ${{ inputs.target }}
+          COMMENT_ID: ${{ inputs.build_comment_id }}
+          GCC_HASH: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
+          INFO_URL: ${{ inputs.additional_info }}
+        run: |
+          state="CI could not restore sources. GCC compilation did not start. [Run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          python scripts/update_issue_status.py -token "$GH_TOKEN" -state "$state" -comment "$COMMENT_ID" -target "$TARGET" -check 'Build GCC' -repo "$GITHUB_REPOSITORY" -baseline "$GCC_HASH"
+          printf '\n[Additional information](%s)\n' "$INFO_URL" >> comment.md
+
       - name: Read build log previews
         id: preview
         if: ${{ inputs.build_status == 'failure' && inputs.gist_token != '' }}
@@ -120,16 +135,16 @@ runs:
           file_path: riscv-gnu-toolchain/comment.md
           token: ${{ inputs.github_token }}
 
-      - name: Add build-failure label
-        if: ${{ inputs.build_status == 'failure' }}
+      - name: Label the failed stage
+        if: ${{ inputs.build_status == 'failure' || inputs.build_status == 'source-failure' }}
         uses: actions/github-script@v7
         with:
           script: |
-            github.rest.issues.addLabels({
+            await github.rest.issues.addLabels({
               issue_number: ${{ inputs.issue_num }},
               owner: context.repo.owner,
               repo: context.repo.repo,
-              labels: ['build-failure']
+              labels: ['${{ inputs.build_status == 'source-failure' && 'source-restore-failure' || 'build-failure' }}']
             })
 
       - name: Report error on build-failure

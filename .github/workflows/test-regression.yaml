@@ -95,7 +95,8 @@ jobs:
           GCC_HASH: ${{ inputs.build_only == 'true' && inputs.tot_hash || inputs.baseline_hash }}
           INFO_URL: ${{ inputs.additional_info }}
         run: |
-          python scripts/update_issue_status.py -token "$GH_TOKEN" -state 'Queued' -comment "$COMMENT_ID" -target "$TARGET" -check 'Build GCC' -repo "$GITHUB_REPOSITORY" -baseline "$GCC_HASH"
+          state="Queued. [Live jobs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          python scripts/update_issue_status.py -token "$GH_TOKEN" -state "$state" -comment "$COMMENT_ID" -target "$TARGET" -check 'Build GCC' -repo "$GITHUB_REPOSITORY" -baseline "$GCC_HASH"
           printf '\n[Additional information](%s)\n' "$INFO_URL" >> comment.md
 
       - uses: ./.github/actions/update-comment
@@ -162,7 +163,7 @@ jobs:
       - name: Report build completion status
         uses: ./.github/actions/report-build-complete-status
         with:
-          build_status: ${{ needs.execute.outputs.build_status == 'success' && 'success' || 'failure' }}
+          build_status: ${{ needs.execute.outputs.restore_failed == 'true' && 'source-failure' || needs.execute.outputs.build_status == 'success' && 'success' || 'failure' }}
           patch_id: ${{ inputs.patch_id }}
           patch_name: ${{ inputs.patch_name }}
           build_log_name: ${{ inputs.patch_id }}-${{ inputs.mode }}-${{ inputs.target }}-${{ inputs.multilib }}-build-log

@@ -31,6 +31,9 @@ on:
         required: true
         type: string
     outputs:
+      restore_failed:
+        description: Source restoration failed before the compiler could be built
+        value: ${{ jobs.run-on-self-hosted.outputs.restore_failed == 'true' || jobs.build.outputs.restore_failed == 'true' }}
       build_status:
         description: "Outcome of the build step, including setup and artifact upload"
         value: ${{ inputs.run_on_self_hosted && jobs.run-on-self-hosted.outputs.build_status || jobs.build.outputs.build_status }}
@@ -63,6 +66,7 @@ jobs:
           free_up_space: true
 
       - name: Restore build sources
+        id: restore
         uses: ./.github/actions/restore-build-sources
         with:
           patch_id: ${{ inputs.patch_id }}
@@ -92,6 +96,7 @@ jobs:
           multilib: ${{ inputs.multilib }}
 
     outputs:
+      restore_failed: ${{ steps.restore.outcome == 'failure' }}
       build_status: ${{ steps.build-status.outcome }}
 
   test:
@@ -266,6 +271,7 @@ jobs:
           free_up_space: false
 
       - name: Restore build sources
+        id: restore
         uses: ./.github/actions/restore-build-sources
         with:
           patch_id: ${{ inputs.patch_id }}
@@ -301,6 +307,15 @@ jobs:
           gcchash: ${{ inputs.patch_applied_gcchash }}
           multilib: ${{ inputs.multilib }}
 
+      - name: Check the new compilers before DejaGnu
+        if: ${{ inputs.build_only == 'false' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          MODE: ${{ inputs.mode }}
+          TARGET: ${{ inputs.target }}
+        run: python3 ../scripts/compiler_smoke.py "$MODE" "$TARGET"
+
       - name: Replace allowlist
         run: |
           rm -rf test/
@@ -317,5 +332,6 @@ jobs:
           multilib: ${{ inputs.multilib }}
 
     outputs:
+      restore_failed: ${{ steps.restore.outcome == 'failure' }}
       build_status: ${{ steps.build-gcc-status.outcome }}
       test_status: ${{ steps.testsuite.outcome }}
