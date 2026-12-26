@@ -61,6 +61,23 @@ class ReportingTests(unittest.TestCase):
             self.assertNotIn("download-artifact@", reporters[name])
         self.assertIn("&& 'success' || 'failure'", reporters["report-complete"])
 
+    def test_source_failures_are_distinct_from_compiler_failures(self):
+        workflows = ROOT / ".github/workflows"
+        worker = (workflows / "regression-worker.yaml").read_text()
+        for job in ("build", "run-on-self-hosted"):
+            block = worker.split(f"\n  {job}:\n")[1].split("\n    outputs:\n")
+            self.assertIn("Restore build sources\n        id: restore", block[0])
+            self.assertIn("steps.restore.outcome == 'failure'", block[1])
+        self.assertIn(
+            "needs.execute.outputs.restore_failed == 'true' && 'source-failure'",
+            (workflows / "test-regression.yaml").read_text(),
+        )
+        action = (
+            ROOT / ".github/actions/report-build-complete-status/action.yaml"
+        ).read_text()
+        self.assertIn("GCC compilation did not start", action)
+        self.assertIn("'source-restore-failure' || 'build-failure'", action)
+
     def test_only_allowlisted_log_tails_become_text_inputs(self):
         name = "123-linux-rv64gc-multilib-build-log"
         archive = io.BytesIO()

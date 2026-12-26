@@ -23,6 +23,16 @@ with open('offsets', 'a') as log:
     print(offset, file=log)
 count = len(Path('offsets').read_text().splitlines())
 mode = os.environ['MODE']
+assert 0 < int(args[args.index('--max-time') + 1]) <= 2700
+if mode == 'stalled':
+    sys.exit(28)
+if mode == 'growing' or (mode == 'three-resets' and count <= 3):
+    with out.open('ab') as dest:
+        dest.write(source[offset:offset + (1 if mode == 'growing' else 23)])
+    sys.exit(56)
+if mode == 'last-byte':
+    out.write_bytes(source)
+    sys.exit(28)
 if mode in {'timeout', 'short', 'range', 'range416'} and count == 1:
     out.write_bytes(source[:19])
     sys.exit(0 if mode == 'short' else 28)
@@ -111,8 +121,18 @@ class SourceDownloadTests(unittest.TestCase):
                 self.assertEqual(cache, b"fixture source cache")
                 self.assertEqual(offsets, expected)
 
+    def test_progress_can_resume_after_three_interruptions(self):
+        for mode, expected in [("three-resets", [0, 23, 46, 69]), ("last-byte", [0])]:
+            with self.subTest(mode=mode):
+                result, cache, offsets = self.setup_fixture(mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(cache, b"fixture source cache")
+                self.assertEqual(offsets, expected)
+
     def test_failure_preserves_previous_cache(self):
         for mode, options, expected in [
+            ("stalled", {}, [0, 0, 0]),
+            ("growing", {}, list(range(8))),
             ("corrupt", {}, [0, 0, 0]),
             ("unused", {"bad_name": True}, []),
             ("unused", {"member": "unexpected.zip"}, [0, 0, 0]),

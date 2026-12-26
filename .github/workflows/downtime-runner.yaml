@@ -69,7 +69,18 @@ jobs:
         id: list_patches
         env:
           GH_TOKEN: ${{ github.token }}
+          START: ${{ needs.check_last_runner.outputs.start_date }}
+          END: ${{ needs.check_last_runner.outputs.end_date }}
         run: python ../scripts/recovery.py matrix
+
+      - name: Save the recovery queue for review
+        if: ${{ env.PATCHWORK_REPORTING_ENABLED != 'true' && github.run_attempt == 1 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-plan
+          path: riscv-gnu-toolchain/recovery-plan.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload patch urls
         if: ${{ steps.list_patches.outputs.patch_list != '[]' }}
@@ -125,6 +136,8 @@ jobs:
           retention-days: 90
 
   patch_matrix:
+    # Keep the ID visible to recovery.py even when GitHub truncates long subjects.
+    name: patch_matrix (recovery, ${{ matrix.patch_id }})
     needs: [check_last_runner, fetch_patches, init-submodules]
     strategy:
       fail-fast: false

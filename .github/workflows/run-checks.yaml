@@ -638,6 +638,7 @@ jobs:
       issues: write
     uses: ./.github/workflows/generate-precommit-summary.yaml
     with:
+      workers_ok: ${{ needs.cmreg-linux-sh.result == 'success' && needs.creg-sh.result == 'success' }}
       baseline_run_id: ${{ inputs.baseline_run_id }}
       patch_name: ${{ inputs.patch_name }}
       patch_id: ${{ inputs.patch_id }}
