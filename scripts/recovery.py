@@ -156,7 +156,7 @@ def defer_patch(repo, patch_id, runs):
             print(f"- {message}", file=output)
 
 
-def missing_targets(get, repo, branch, targets):
+def missing_targets(get, repo, branch, targets, *, deferred=None):
     """Shadow recovery asks if the patch was handled, independently of today's tip."""
 
     @cache
@@ -173,7 +173,7 @@ def missing_targets(get, repo, branch, targets):
     for target in targets:
         name = target["patch_name"] + "-downloaded-patches"
         patch_id = target["patch_id"]
-        held = {}
+        attempts = {}
         # The artifact is only an index into candidate runs. Neither its
         # presence nor its contents can certify a result.
         for artifact in entries(get, "actions/artifacts", "artifacts", name=name):
@@ -188,20 +188,54 @@ def missing_targets(get, repo, branch, targets):
                 for job in history:
                     marker = held_comparison(job, patch_id)
                     if marker is not None:
-                        held[run_id] = marker
+                        attempts[run_id] = marker
                         break
+                    # A failed attempt may stop before publishing a verdict.
+                    # It must not disappear behind two older ICE reports.
+                    if (
+                        job["labels"] == ["ubuntu-24.04"]
+                        and job["conclusion"] != "skipped"
+                        and job["name"].endswith(
+                            (
+                                f", {patch_id}) / apply",
+                                f", {patch_id}) / summarize / generate-issues",
+                            )
+                        )
+                    ):
+                        attempts[run_id] = False
         else:
             # Require the two latest reported holds to agree. A new missing
             # baseline must still be retried even after older compiler crashes.
-            recent = sorted(held, reverse=True)[:2]
-            if len(recent) == 2 and all(held[r] for r in recent):
+            recent = sorted(attempts, reverse=True)[:2]
+            if len(recent) == 2 and all(attempts[r] for r in recent):
                 defer_patch(repo, patch_id, recent)
-            elif held:
-                retries.append(target)
+                if deferred is not None:
+                    deferred.append({"patch_id": patch_id, "partial_ice_runs": recent})
+            elif attempts:
+                retries.append((recent[0], target))
             else:
                 missing.append(target)
-    # Give untested series a turn before retrying the same four prefixes.
-    return missing + retries
+    # Rotate the retry queue even if a whole batch repeatedly fails.
+    return missing + [target for _, target in sorted(retries, key=lambda row: row[0])]
+
+
+def record_queue(targets, deferred):
+    ids = [t["patch_id"] for t in targets]
+    plan = {
+        "start": os.environ["START"],
+        "end": os.environ["END"],
+        "selected": ids[:MAX_PATCHES],
+        "waiting": ids[MAX_PATCHES:],
+        "manual_review": deferred,
+    }
+    Path("recovery-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        print(f"\n### Recovery {plan['start']} to {plan['end']} UTC\n", file=summary)
+        print(
+            f"Selected {len(plan['selected'])} · Waiting {len(plan['waiting'])} · "
+            f"Manual review {len(deferred)}",
+            file=summary,
+        )
 
 
 def main():
@@ -244,7 +278,9 @@ def main():
             os.environ["PATCHWORK_REPORTING_ENABLED"].lower() != "true"
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
         ):
-            targets = missing_targets(get, repo, branch, targets)
+            deferred = []
+            targets = missing_targets(get, repo, branch, targets, deferred=deferred)
+            record_queue(targets, deferred)
         # Revisit a partial window with fresh sources. The normal hosted
         # receipts (or Patchwork checks) remove completed work on the next scan.
         outputs = {

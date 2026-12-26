@@ -164,6 +164,54 @@ class RecoveryTests(unittest.TestCase):
             self.past_attempts([2345, 3456, 1234], [self.target], latest), [self.target]
         )
 
+    def test_new_failed_publication_breaks_the_ice_streak(self):
+        self.jobs = [self.held_job()]
+        latest = self.held_job()
+        latest["steps"][0]["conclusion"] = "failure"
+        self.assertEqual(
+            self.past_attempts([2345, 3456, 1234], [self.target], latest), [self.target]
+        )
+
+    def test_unseen_then_oldest_retry_first_and_record_deferrals(self):
+        targets = [dict(patch_id=str(i), patch_name=f"case-{i}") for i in range(1, 8)]
+        attempts = {1: [10], 2: [11], 3: [12], 4: [13], 5: [9], 6: [], 7: [15, 14]}
+        self.run["conclusion"] = "failure"
+
+        def get(url):
+            path = urlsplit(url).path
+            if path == "actions/artifacts":
+                name = parse_qs(urlsplit(url).query)["name"][0]
+                pid = int(name.split("-")[1])
+                return {
+                    "artifacts": [
+                        dict(name=name, expired=False, workflow_run={"id": r})
+                        for r in attempts[pid]
+                    ]
+                }
+            if not path.endswith("/jobs"):
+                return self.run
+            run = int(path.split("/")[2])
+            pid = next(p for p, runs in attempts.items() if run in runs)
+            job = self.held_job()
+            job["name"] = job["name"].replace(", 123)", f", {pid})")
+            job["steps"][2]["name"] = f"Record partial ICE for patch {pid}"
+            return {"jobs": [job]}
+
+        deferred = []
+        todo = recovery.missing_targets(
+            get, self.repo, "main", targets, deferred=deferred
+        )
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            os.environ, {"START": "a", "END": "b", "GITHUB_STEP_SUMMARY": "summary"}
+        ):
+            recovery.record_queue(todo, deferred)
+            plan = json.loads(Path("recovery-plan.json").read_text())
+            self.assertEqual(plan["selected"], ["6", "5", "1", "2"])
+            self.assertEqual(plan["waiting"], ["3", "4"])
+            self.assertEqual(
+                plan["manual_review"], [{"patch_id": "7", "partial_ice_runs": [15, 14]}]
+            )
+
     def test_held_attempts_do_not_starve_new_patches_or_hide_infrastructure_errors(
         self,
     ):
@@ -302,6 +350,9 @@ class RecoveryTests(unittest.TestCase):
                 "GITHUB_REF_NAME": "main",
                 "GITHUB_RUN_ATTEMPT": attempt,
                 "GITHUB_OUTPUT": tmp + "/out",
+                "GITHUB_STEP_SUMMARY": tmp + "/summary",
+                "START": "2026-12-16T12:00:00",
+                "END": "2026-12-17T12:00:00",
                 "PATCHWORK_REPORTING_ENABLED": flag,
             },
         ), patch.object(sys, "argv", ["recovery.py", "matrix"]), patch.object(
@@ -311,7 +362,8 @@ class RecoveryTests(unittest.TestCase):
             "check_output",
             side_effect=lambda cmd: json.dumps(self.get(cmd[2].split("/", 3)[3])),
         ):
-            recovery.main()
+            with chdir(tmp):
+                recovery.main()
             lines = Path(tmp + "/out").read_text().splitlines()
             return {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
 
