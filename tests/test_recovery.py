@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from contextlib import chdir
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -46,6 +46,8 @@ class RecoveryTests(unittest.TestCase):
         self.requests.append(url)
         path = urlsplit(url).path
         params = parse_qs(urlsplit(url).query)
+        if path == "actions/workflows/downtime-runner.yaml/runs":
+            return {"workflow_runs": []}
         if path == "actions/artifacts":
             return {
                 "artifacts": [
@@ -128,7 +130,7 @@ class RecoveryTests(unittest.TestCase):
             ],
         )
 
-    def past_attempts(self, ids, targets, latest=None):
+    def past_attempts(self, ids, targets, latest=None, **kwargs):
         def get(url):
             if url.startswith("actions/artifacts?"):
                 record = self.get(url)["artifacts"][0]
@@ -141,7 +143,7 @@ class RecoveryTests(unittest.TestCase):
                 url.replace("runs/2345", "runs/1234").replace("runs/3456", "runs/1234")
             )
 
-        return recovery.missing_targets(get, self.repo, "main", targets)
+        return recovery.missing_targets(get, self.repo, "main", targets, **kwargs)
 
     def test_hold_requires_two_distinct_hosted_ice_reports_and_preserves_links(self):
         self.jobs = [self.held_job()]
@@ -156,16 +158,91 @@ class RecoveryTests(unittest.TestCase):
         latest = self.held_job()
         prefix = template.replace("${{ matrix.patch_id }}", self.target["patch_id"])
         latest["name"] = f"{prefix} / summarize / generate-issues"
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(
-            os.environ, {"GITHUB_STEP_SUMMARY": tmp + "/summary"}
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            os.environ,
+            {
+                "GITHUB_STEP_SUMMARY": "summary",
+                "START": "a",
+                "END": "b",
+                "GITHUB_REPOSITORY": self.repo,
+            },
         ):
+            deferred = []
             self.assertEqual(
-                self.past_attempts([1234, 3456], [self.target], latest), []
+                self.past_attempts(
+                    [1234, 3456], [self.target], latest, deferred=deferred
+                ),
+                [],
             )
-            summary = Path(tmp + "/summary").read_text()
-            self.assertIn("Patchwork 123", summary)
+            recovery.record_queue(
+                [], deferred, groups=recovery.review_groups([self.target], deferred)
+            )
+            summary = Path("summary").read_text()
+            self.assertIn("patch 123", summary)
+            self.assertIn("Series 456", summary)
             for run in ("1234", "3456"):
                 self.assertIn("/actions/runs/" + run, summary)
+
+    def test_download_failure_without_artifact_rotates_and_cannot_hold(self):
+        run = dict(self.run, id=3456, conclusion="failure")
+        job = dict(
+            name="patch_matrix (recovery, 123) / download_patches",
+            labels=["ubuntu-24.04"],
+            conclusion="failure",
+        )
+        other = dict(patch_name="456-example-2", patch_id="124")
+        batch = [self.target, other]
+        self.assertEqual(
+            self.past_attempts([], batch, job, recent_runs=[run]), [other, self.target]
+        )
+        for invalid in (
+            dict(run, event="workflow_dispatch"),
+            dict(run, head_branch="pr"),
+            dict(run, conclusion="cancelled"),
+        ):
+            self.assertEqual(
+                self.past_attempts([], batch, job, recent_runs=[invalid]), batch
+            )
+        for mismatch in (
+            dict(job, labels=["self-hosted"]),
+            dict(job, conclusion="skipped"),
+            dict(job, name="patch_matrix (recovery, 1234) / download_patches"),
+        ):
+            self.assertEqual(
+                self.past_attempts([], batch, mismatch, recent_runs=[run]), batch
+            )
+        self.jobs = [self.held_job()]
+        self.assertEqual(
+            self.past_attempts([1234, 2345], [self.target], job, recent_runs=[run]),
+            [self.target],
+        )
+
+    def test_manual_review_groups_prefixes_but_keeps_evidence(self):
+        targets = [
+            dict(patch_id=str(i), patch_name=name)
+            for i, name in enumerate(["12-RISCV-10", "12-RISCV-2", "13-RISCV-1"], 1)
+        ]
+        holds = [
+            dict(patch_id=str(i), partial_ice_runs=[i + 10, i]) for i in range(1, 4)
+        ]
+        grouped = recovery.review_groups(targets, holds)
+        self.assertEqual([r["patch_id"] for r in grouped["12"]], ["2", "1"])
+        self.assertEqual(grouped["13"], [dict(holds[2], position=1)])
+        self.assertEqual(grouped["12"][0]["partial_ice_runs"], [12, 2])
+
+    def test_old_window_warns_only_after_a_day_without_progress(self):
+        now = datetime(2026, 12, 27, 11, tzinfo=timezone.utc)
+        start = datetime(2026, 12, 18, 12)
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            os.environ, {"GITHUB_STEP_SUMMARY": "summary"}
+        ), patch("sys.stdout", new_callable=StringIO) as output:
+            recovery.report_progress(start, {"created_at": "2026-12-27T10:00:00Z"}, now)
+            self.assertIn("8 daily windows", Path("summary").read_text())
+            old = {"created_at": "2026-12-26T11:00:00Z"}
+            recovery.report_progress(datetime(2026, 12, 26, 12), old, now)
+            self.assertEqual(output.getvalue(), "")
+            recovery.report_progress(start, old, now)
+            self.assertIn("::warning::", output.getvalue())
 
     def test_new_missing_evidence_still_gets_retried_after_two_ice_reports(self):
         self.jobs = [self.held_job()]

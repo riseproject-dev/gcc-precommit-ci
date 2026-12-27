@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from functools import cache
 from io import BytesIO
 import json
+from math import ceil
 import os
 from pathlib import Path
 import re
@@ -70,11 +71,15 @@ def scheduled(run, repo, branch):
     )
 
 
-def window(start, now):
-    """Preserve the old cutoff at yesterday noon UTC. Catch up one day at a time."""
-    cutoff = (now.astimezone(timezone.utc) - timedelta(days=1)).replace(
+def recovery_cutoff(now):
+    return (now.astimezone(timezone.utc) - timedelta(days=1)).replace(
         hour=12, minute=0, second=0, microsecond=0, tzinfo=None
     )
+
+
+def window(start, now):
+    """Preserve the old cutoff at yesterday noon UTC. Catch up one day at a time."""
+    cutoff = recovery_cutoff(now)
     if start is None:
         start = cutoff - timedelta(days=1)
     if start > now.astimezone(timezone.utc).replace(tzinfo=None):
@@ -84,7 +89,24 @@ def window(start, now):
     return start, min(start + timedelta(days=1), cutoff)
 
 
-def last_checkpoint(get, download, repo, branch):
+def report_progress(start, artifact, now):
+    """An old window can be moving. Measure time since the last actual advance."""
+    cutoff = recovery_cutoff(now)
+    backlog = max(timedelta(), cutoff - start)
+    days = ceil(backlog / timedelta(days=1))
+    written = datetime.fromisoformat(artifact["created_at"].replace("Z", "+00:00"))
+    age = int((now - written).total_seconds() // 3600)
+    message = (
+        f"Checkpoint {start.isoformat()} UTC · {days} daily windows to scan "
+        f"through {cutoff.isoformat()} UTC · updated {age}h ago"
+    )
+    if days and age >= 24:
+        print(f"::warning::No recovery checkpoint in 24 hours. {message}")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+        print(message, file=summary)
+
+
+def last_checkpoint(get, download, repo, branch, *, now=None):
     # Only an empty history permits bootstrap. A failed lookup or a broken ZIP
     # must never move an existing recovery window forward.
     for artifact in entries(get, "actions/artifacts", "artifacts", name=CHECKPOINT):
@@ -101,7 +123,10 @@ def last_checkpoint(get, download, repo, branch):
             if item.file_size > 64 or len(archive.infolist()) != 1:
                 raise ValueError("Invalid recovery checkpoint")
             value = archive.read(item).decode("ascii").strip()
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+        start = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+        if now is not None:
+            report_progress(start, artifact, now)
+        return start
     return None
 
 
@@ -142,38 +167,52 @@ def held_comparison(job, patch_id):
     return None
 
 
-def defer_patch(repo, patch_id, runs):
-    links = " ".join(
-        f"https://github.com/{repo}/actions/runs/{run_id}" for run_id in runs
-    )
-    message = (
-        f"Patchwork {patch_id} needs manual review. Two recovery runs reported "
-        f"compiler crashes with incomplete coverage. Retry with Patchworks. {links}"
-    )
-    print(f"::warning::{message}")
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a") as output:
-            print(f"- {message}", file=output)
+def recent_failures(get):
+    # Limit extra lookups to eight failed batches, even after a prolonged outage.
+    return get(
+        "actions/workflows/downtime-runner.yaml/runs?"
+        "event=schedule&status=failure&per_page=8"
+    )["workflow_runs"]
 
 
-def missing_targets(get, repo, branch, targets, *, deferred=None):
+def missing_targets(get, repo, branch, targets, *, deferred=None, recent_runs=()):
     """Shadow recovery asks if the patch was handled, independently of today's tip."""
+
+    runs = {r["id"]: r for r in recent_runs}
 
     @cache
     def jobs(run_id):
-        run = get(f"actions/runs/{run_id}")
+        run = runs.get(run_id) or get(f"actions/runs/{run_id}")
         if not scheduled(run, repo, branch):
             return False, []
         return run["path"] == DOWNTIME and run["conclusion"] == "failure", list(
             entries(get, f"actions/runs/{run_id}/jobs", "jobs", filter="latest")
         )
 
+    # A failure before upload has no downloaded-patches artifact. Use the
+    # hosted job only to order retries. It can never certify a result.
+    early = {}
+    for run_id in runs:
+        failed, history = jobs(run_id)
+        if not failed:
+            continue
+        for job in history:
+            if job["labels"] != ["ubuntu-24.04"] or job["conclusion"] != "failure":
+                continue
+            match = re.fullmatch(
+                r"patch_matrix \(recovery, ([1-9][0-9]*)\) / "
+                r"(?:previous-comparison|download_patches|create-issue)",
+                job["name"],
+            )
+            if match:
+                early[match[1]] = max(early.get(match[1], 0), run_id)
+
     missing = []
     retries = []
     for target in targets:
         name = target["patch_name"] + "-downloaded-patches"
         patch_id = target["patch_id"]
-        attempts = {}
+        attempts = {early[patch_id]: False} if patch_id in early else {}
         # The artifact is only an index into candidate runs. Neither its
         # presence nor its contents can certify a result.
         for artifact in entries(get, "actions/artifacts", "artifacts", name=name):
@@ -208,7 +247,6 @@ def missing_targets(get, repo, branch, targets, *, deferred=None):
             # baseline must still be retried even after older compiler crashes.
             recent = sorted(attempts, reverse=True)[:2]
             if len(recent) == 2 and all(attempts[r] for r in recent):
-                defer_patch(repo, patch_id, recent)
                 if deferred is not None:
                     deferred.append({"patch_id": patch_id, "partial_ice_runs": recent})
             elif attempts:
@@ -219,7 +257,20 @@ def missing_targets(get, repo, branch, targets, *, deferred=None):
     return missing + [target for _, target in sorted(retries, key=lambda row: row[0])]
 
 
-def record_queue(targets, deferred):
+def review_groups(targets, deferred):
+    """Keep each prefix and its evidence. Grouping never infers a common cause."""
+    names = {t["patch_id"]: t["patch_name"] for t in targets}
+    groups = {}
+    for item in deferred:
+        patch = item["patch_id"]
+        series, _, position = names[patch].split("-")
+        groups.setdefault(series, []).append({"position": int(position), **item})
+    for group in groups.values():
+        group.sort(key=lambda item: item["position"])
+    return groups
+
+
+def record_queue(targets, deferred, *, groups=None):
     ids = [t["patch_id"] for t in targets]
     plan = {
         "start": os.environ["START"],
@@ -227,6 +278,7 @@ def record_queue(targets, deferred):
         "selected": ids[:MAX_PATCHES],
         "waiting": ids[MAX_PATCHES:],
         "manual_review": deferred,
+        "review_by_series": groups or {},
     }
     Path("recovery-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -236,6 +288,19 @@ def record_queue(targets, deferred):
             f"Manual review {len(deferred)}",
             file=summary,
         )
+        for series, items in plan["review_by_series"].items():
+            note = f"Series {series} needs review after repeated compiler crashes with incomplete coverage"
+            print(f"::warning::{note} ({len(items)} patches)")
+            print(f"\n#### {note}\n", file=summary)
+            for item in items:
+                links = " · ".join(
+                    f"[run {r}](https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{r})"
+                    for r in item["partial_ice_runs"]
+                )
+                print(
+                    f"- Prefix 1–{item['position']} · patch {item['patch_id']} · {links}",
+                    file=summary,
+                )
 
 
 def main():
@@ -263,10 +328,11 @@ def main():
                     raise
                 sleep(10)
     elif sys.argv[1] == "window":
+        now = datetime.now(timezone.utc)
         start = last_checkpoint(
-            get, lambda i: api(f"actions/artifacts/{i}/zip"), repo, branch
+            get, lambda i: api(f"actions/artifacts/{i}/zip"), repo, branch, now=now
         )
-        dates = window(start, datetime.now(timezone.utc))
+        dates = window(start, now)
         if not dates:
             print("Recovery is caught up through yesterday noon UTC")
             return
@@ -279,8 +345,16 @@ def main():
             and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
         ):
             deferred = []
-            targets = missing_targets(get, repo, branch, targets, deferred=deferred)
-            record_queue(targets, deferred)
+            candidates = targets
+            targets = missing_targets(
+                get,
+                repo,
+                branch,
+                candidates,
+                deferred=deferred,
+                recent_runs=recent_failures(get) if candidates else (),
+            )
+            record_queue(targets, deferred, groups=review_groups(candidates, deferred))
         # Revisit a partial window with fresh sources. The normal hosted
         # receipts (or Patchwork checks) remove completed work on the next scan.
         outputs = {
