@@ -76,6 +76,16 @@ recovery. Manual runs and explicit reruns remain available.
 
 ### Repeated compiler crashes during shadow recovery
 
+The recovery summary shows the daily windows left through yesterday at
+12:00 UTC. A warning after 24 hours without a new checkpoint calls for
+checking the active matrix and the oldest retry. A large backlog can still
+be advancing. The eight most recent failed scheduled batches also inform
+retry order when setup or download failed before a patch archive existed.
+
+Read `review_by_series` in the `recovery-plan` artifact to find the earliest
+affected prefix of each series. Every patch keeps both evidence links.
+Later prefixes include earlier patches and may have independent failures.
+
 Recovery schedules untested patches before retries of reported incomplete
 comparisons. It leaves the original series prerequisites intact. If the two
 most recent reported holds for a Patchwork ID come from distinct scheduled
@@ -169,10 +179,9 @@ issue/comment IDs, and run artifacts. If those artifacts have expired, dispatch
 standalone dispatch did not supply the issue/comment IDs or source-run context
 required to publish a safe report.
 
-The recovery checkpoint advances only after a successful scan with no
-patches, or after every recovered patch finishes successfully. Failed or
-cancelled processing retains the previous checkpoint for the next scan. A red
-recovery run therefore needs attention even if some patch issues look complete.
+The checkpoint advances after a successful scan when no patches remain in
+the queue. Review deferred prefixes separately. Failed or cancelled batches
+retain the previous checkpoint even if some patches finished successfully.
 
 ## Runner Safety
 
