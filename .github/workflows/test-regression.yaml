@@ -65,6 +65,11 @@ env:
 jobs:
   report-queued:
     runs-on: ubuntu-24.04
+    # All targets read and replace the same comment. Keep every writer,
+    # including queued reports that overlap a fast failure on another target.
+    concurrency:
+      group: precommit-comment-${{ inputs.build_comment_id }}
+      queue: max
     environment: production
     permissions:
       contents: read
@@ -143,6 +148,9 @@ jobs:
     needs: [report-queued, execute]
     if: ${{ !cancelled() && needs.report-queued.result == 'success' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: precommit-comment-${{ inputs.build_comment_id }}
+      queue: max
     environment: production
     permissions:
       actions: read
