@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libtool patchutils bc texinfo cmake ninja-build pkg-config \
     libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libexpat1-dev \
     libglib2.0-dev libpixman-1-dev expect tcl-dev device-tree-compiler \
-    zip unzip tar libicu74 libssl3t64 libkrb5-3 liblttng-ust1t64 \
+    zip unzip tar xz-utils libicu74 libssl3t64 libkrb5-3 liblttng-ust1t64 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/precommit-requirements.txt

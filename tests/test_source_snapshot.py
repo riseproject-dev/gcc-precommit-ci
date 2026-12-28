@@ -59,7 +59,12 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotIn("gcc/example", z.namelist())
             self.assertNotIn(b"fixture-only", z.read("gcc/.git/config"))
             self.assertNotIn("gcc/.git/objects/info/alternates", z.namelist())
-        self.command(self.worker, "unzip", "-q", self.host / "cache.zip")
+        shutil.copy(self.host / "cache.zip", self.worker)
+        self.command(self.worker, "bash", SCRIPT, "restore")
+        self.assertFalse((self.worker / "cache.zip").exists())
+        self.assertFalse((self.worker / "dependencies.tar.xz").exists())
+        for name in ("binutils", "dejagnu", "gdb", "glibc", "newlib", "qemu"):
+            self.assertEqual((self.worker / name / "configure").read_text(), name)
         self.assertTrue((self.worker / "qemu/link").is_symlink())
         self.assertEqual((self.worker / "qemu/link").read_text(), "qemu")
 

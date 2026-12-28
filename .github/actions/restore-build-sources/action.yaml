@@ -28,9 +28,7 @@ runs:
     - name: Restore the snapshot
       shell: bash
       working-directory: riscv-gnu-toolchain
-      run: |
-        unzip -q cache.zip
-        rm cache.zip
+      run: bash ../scripts/source_snapshot.sh restore
 
     - name: Download applied commits
       uses: actions/download-artifact@v4

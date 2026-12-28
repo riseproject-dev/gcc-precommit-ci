@@ -16,6 +16,20 @@ import build_log_preview
 
 
 class ReportingTests(unittest.TestCase):
+    def test_all_comment_writers_share_a_queue_but_builds_run_in_parallel(self):
+        workflow = (ROOT / ".github/workflows/test-regression.yaml").read_text()
+        blocks = re.split(r"(?m)^  ([a-z-]+):\n", workflow.split("\njobs:\n")[1])
+        jobs = dict(zip(blocks[1::2], blocks[2::2], strict=True))
+        for name in ("report-queued", "report-complete"):
+            self.assertIn(
+                "    concurrency:\n"
+                "      group: precommit-comment-${{ inputs.build_comment_id }}\n"
+                "      queue: max\n",
+                jobs[name],
+            )
+            self.assertNotIn("cancel-in-progress", jobs[name])
+        self.assertNotIn("concurrency:", jobs["execute"])
+
     def test_patch_execution_jobs_use_only_read_permissions(self):
         folder = ROOT / ".github/workflows"
         worker = (folder / "regression-worker.yaml").read_text()
