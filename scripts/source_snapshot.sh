@@ -14,10 +14,16 @@ case "$1" in
             --no-write-fetch-head "$PWD/gcc" \
             "$BASELINE:refs/heads/baseline" "$TIP:refs/heads/tip"
 
-        zip -q -ry "$tmp/cache.zip" binutils dejagnu gdb glibc newlib qemu
-        (cd "$tmp" && zip -q -0 -r cache.zip gcc/.git)
+        # Compress related sources together. GCC's Git pack is already compressed.
+        tar -I 'xz -3 -T2' -cf "$tmp/dependencies.tar.xz" binutils dejagnu gdb glibc newlib qemu
+        (cd "$tmp" && zip -q -0 -r cache.zip gcc/.git dependencies.tar.xz)
         mv -- "$tmp/cache.zip" cache.zip
         echo "Source snapshot: $(stat -c %s cache.zip) bytes"
+        ;;
+    restore)
+        unzip -q cache.zip
+        tar -xJf dependencies.tar.xz
+        rm cache.zip dependencies.tar.xz
         ;;
     pack)
         # Include all commits of the applied series, even for a three-way

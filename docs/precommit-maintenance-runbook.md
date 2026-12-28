@@ -216,10 +216,17 @@ dependency checkouts and just two GCC snapshots in the `gcc-sources-<baseline>`
 artifact. The hosted apply job uses its full history for three-way application.
 It uploads the resulting commits as `applied-<patch ID>-<commit>`. The disposable
 worker verifies the selected base and checks out the reported commit. The tip
-is the base only for a build-only result.
+is the base only for a build-only result. The source ZIP stores the dependency
+trees together as `dependencies.tar.xz` and the GCC Git pack without recompression.
+Workers need `xz-utils` to unpack the dependency trees.
 
 If a download times out, compare the snapshot size in the initialization log
 with the byte offsets in the worker log. A retry resumes the same artifact.
+Transfers have a 135-minute budget. A growing download at least 75% complete
+can use up to 45 additional minutes. The overall limit is eight requests,
+with at most three consecutive stalls.
+Queued and completed reports share a per-comment queue so that simultaneous
+targets keep one another's rows. Only the comment writers are serialized.
 If checkout fails, compare the hosted `Packed` line with the selected base
 and patched hash. A missing pack or mismatched revision must fail the build.
 Keep cross-job writable caches out of the worker. A new workflow revision

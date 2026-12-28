@@ -5,7 +5,7 @@ set -euo pipefail
 
 missing=0
 for tool in gcc g++ make git gh python python3 pip3 autoconf automake bison flex \
-            gawk gperf cmake ninja pkg-config expect tclsh dtc zip unzip tar \
+            gawk gperf cmake ninja pkg-config expect tclsh dtc zip unzip tar xz \
             bc patch makeinfo curl flock dpkg-query; do
   if ! command -v "$tool" >/dev/null; then
     printf 'Missing runner command: %s\n' "$tool" >&2
