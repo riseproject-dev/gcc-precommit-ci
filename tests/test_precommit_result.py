@@ -184,6 +184,48 @@ class ResultTests(unittest.TestCase):
             "gfortran · 1,000", compact_evidence("OK\n\n" + (row + "\n") * 500, 1000)
         )
 
+    def test_execution_regression_survives_a_large_compiler_failure(self):
+        board = "linux rv64gc lp64d, gfortran <code>sim</code> <code>dg.exp</code>"
+        compile_failure = (
+            f"- PASS → FAIL × 1: {board} <code>case.f90 (test for excess errors)</code>"
+        )
+        diagnostic = f"- For review, FAIL × 1 (no matching baseline outcome): {board} <code>case.f90 (internal compiler error: example)</code>"
+        execution = f"- PASS → FAIL × 2 (1 timed out): {board} <code>other.f90 -O3 -g  execution test</code>"
+        body = "\n".join(
+            [
+                "Revision\n\n### Incomplete test coverage\n\n- missing driver\n",
+                diagnostic,
+                *([compile_failure] * 100),
+                execution,
+                f"- For review, FAIL × 1 (no matching baseline outcome): {board} <code>unmatched.f90 execution test</code>",
+            ]
+        )
+        self.set_verdict(confirmed=102, unverified=2, complete=False)
+        (self.root / "evidence/evidence.md").write_text(body)
+        state, description, labels = render(self.root, True, True, True)
+        self.assertEqual((state, labels), ("fail", "invalid,new-regressions"))
+        self.assertIn("102 verified PASS to FAIL", description)
+        text = (self.root / "comment.md").read_text()
+        self.assertIn("gfortran · 102", text)
+        self.assertIn("missing driver", text)
+        self.assertIn(diagnostic, text)
+        self.assertIn("Execution test failures", text)
+        self.assertEqual(text.count(execution), 1)
+        self.assertNotIn("unmatched.f90", text)
+        self.assertNotIn("Execution test failures", compact_evidence(body, 103))
+
+    def test_execution_examples_are_bounded_and_counted_once(self):
+        rows = [
+            f"- PASS → FAIL × 1: newlib rv32gc ilp32d, gcc <code>sim</code> <code>dg.exp</code> <code>case-{n}.c execution test</code>"
+            for n in range(100)
+        ]
+        text = compact_evidence("Revision\n\n" + "\n".join(rows), len(rows))
+        self.assertIn("gcc · 100", text)
+        self.assertEqual(text.count("execution test</code>"), 3)
+        self.assertIn("100 of the verified transitions", text)
+        self.assertNotIn("### Examples", text)
+        self.assertLess(len(text), 1500)
+
     def test_incomplete_inputs_never_report_success(self):
         for flags in ((False, True, True), (True, False, True), (True, True, False)):
             with self.subTest(flags=flags):

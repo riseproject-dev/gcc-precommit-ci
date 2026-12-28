@@ -77,12 +77,21 @@ def summarize_large_report(details, confirmed):
         )
     counts = Counter()
     examples = {}
+    execution_count = 0
+    executions = []
     crash = None
     for line in rows.splitlines():
         if match := TRANSITION.fullmatch(line):
             target = match[3].split(" <code>", 1)[0]
             counts[target] += int(match[1])
-            examples.setdefault(target, match[5])
+            # A compiler crash can bury a single execution failure even on the
+            # same board. Keep its options and any DejaGnu timeout annotation.
+            if match[5].endswith(" execution test</code>"):
+                execution_count += int(match[1])
+                if len(executions) < 3 and len(line) <= 700:
+                    executions.append(line)
+            elif len(match[5]) <= 500:
+                examples.setdefault(target, match[5])
         if (
             not crash
             and "(internal compiler error:" in line
@@ -94,12 +103,18 @@ def summarize_large_report(details, confirmed):
     if counts and sum(counts.values()) == confirmed:
         parts.append("### Verified transitions by target and compiler")
         parts.extend(f"- {name} · {count:,}" for name, count in counts.most_common())
-        parts.append("### Examples")
-        parts.extend(
-            f"- {name} · {examples[name]}"
-            for name, _ in counts.most_common(3)
-            if len(examples[name]) <= 500
-        )
+        if execution_count:
+            parts.append("### Execution test failures")
+            parts.append(
+                f"Execution tests account for {execution_count:,} of the verified transitions above."
+            )
+            parts.extend(executions)
+        if examples:
+            parts.append("### Examples")
+            parts.extend(
+                f"- {name} · {examples[name]}"
+                for name in sorted(examples, key=counts.get, reverse=True)[:3]
+            )
     elif confirmed:
         parts.append("See the full comparison for the verified transitions.")
     if crash and len(crash) <= 700:

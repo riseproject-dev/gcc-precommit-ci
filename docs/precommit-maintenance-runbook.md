@@ -49,7 +49,11 @@ inputs, use a manual dispatch or rerun the original workflow.
 
 For a large regression, the issue can list several boards together when the
 same checks fail with identical counts and timeout annotations. The verdict
-counts each transition. The comparison artifact retains every original row.
+counts each transition. Large summaries also list up to three verified
+execution failures with their compiler options and any timeout annotations.
+These are included in the board totals. Check them separately when the
+same report contains a compiler crash. The comparison artifact retains
+every original row.
 
 `Downtime-Runner` checks every two hours. It scans at most one UTC day
 per run up to yesterday at noon. A fresh installation starts one day before
