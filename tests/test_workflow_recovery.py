@@ -572,6 +572,7 @@ class WorkflowRecoveryTests(unittest.TestCase):
             "needs.fetch_patches.outputs.has_more": "false",
             "needs.init-submodules.result": "success",
             "needs.patch_matrix.result": "success",
+            "needs.report-series.result": "success",
         }
         self.assertTrue(evaluate(expression, base))
         empty = dict(base)
@@ -580,6 +581,7 @@ class WorkflowRecoveryTests(unittest.TestCase):
                 "needs.fetch_patches.outputs.patch_targets": "[]",
                 "needs.init-submodules.result": "skipped",
                 "needs.patch_matrix.result": "skipped",
+                "needs.report-series.result": "skipped",
             }
         )
         self.assertTrue(evaluate(expression, empty))
@@ -591,6 +593,7 @@ class WorkflowRecoveryTests(unittest.TestCase):
             "fetch_patches",
             "init-submodules",
             "patch_matrix",
+            "report-series",
         ):
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, result=result):

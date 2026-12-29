@@ -16,6 +16,41 @@ TRANSITION = re.compile(
 )
 
 
+REVIEW = re.compile(r"- For review, ([A-Z]+) × ([1-9][0-9]*)\b")
+
+
+def review_counts(details):
+    counts = Counter()
+    for line in details.splitlines():
+        if match := REVIEW.match(line):
+            counts[match[1]] += int(match[2])
+    return counts
+
+
+def review_summary(details, expected):
+    """Keep new failures visible even when the full comparison is truncated."""
+    counts = review_counts(details)
+    if not counts or sum(counts.values()) != expected:
+        return ""
+    parts = [f"{n} {kind}" for kind, n in sorted(counts.items())]
+    message = "For review, outside the verified PASS → FAIL count · " + ", ".join(parts)
+    # The third code span holds the test name, after board and driver.
+    files = Counter()
+    for line in details.splitlines():
+        match = REVIEW.match(line)
+        if not match or match[1] not in ("FAIL", "UNRESOLVED"):
+            continue
+        spans = re.findall(r"<code>([^<]*)</code>", line)
+        if len(spans) == 3 and (source := spans[2].split()):
+            if re.fullmatch(r"[\w./+-]{1,160}", source[0]):
+                files[source[0]] += int(match[2])
+    if files:
+        message += "\n\nMost frequent FAIL or UNRESOLVED results\n\n" + "\n".join(
+            f"- <code>{name}</code> × {n}" for name, n in files.most_common(3)
+        )
+    return message
+
+
 def compact_evidence(details, confirmed):
     """Show an identical list of failures once with every affected board."""
     if len(details) > 6000:
@@ -179,6 +214,12 @@ def render(root, comparison_ok, aggregate_ok, evidence_ok, *, workers_ok=True):
             verdict, evidence = read_evidence(root / "evidence")
             confirmed, unverified = verdict["confirmed"], verdict["unverified"]
             incomplete |= not verdict["complete"]
+            if (
+                verdict["complete"]
+                and unverified
+                and (summary := review_summary(evidence, unverified))
+            ):
+                details.append(summary)
             details.append(compact_evidence(evidence, confirmed))
         except (OSError, ValueError):
             evidence_ok = False
