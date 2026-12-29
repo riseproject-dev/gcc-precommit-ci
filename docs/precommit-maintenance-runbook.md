@@ -112,7 +112,33 @@ testing. GitHub issues, artifacts, builds, and comparisons still run, but no
 Patchwork check may be written. Logs must explicitly say that reporting was
 skipped.
 
-Before enabling writes:
+### Scheduled final checks
+
+Set `PATCHWORK_REPORTING_ENABLED` to `final` and `PATCHWORK_CHECK_USERNAME` to
+the reporter's exact Patchwork username. Store `PATCHWORK_FINAL_TOKEN` in the
+`patchwork-final` environment restricted to the `main` branch. Leave
+`PATCHWORK_TEST_PILOT` unset. Set the reporting variable to `false` to pause
+publication. Cancel any already queued publication job when pausing urgently.
+
+After each scheduled batch, the hosted reporter checks the issue, series order,
+baseline run and all board results. Only the publisher reads the environment
+secret. It publishes one `toolchain-ci-rise-test` check per eligible patch.
+Manual runs, incomplete results, builds and lint do not post checks in this mode.
+
+Each prefix includes its prerequisites. An intermediate prefix that adds no
+verified failures to a comparable previous prefix reports a warning when
+failures remain. The last patch always carries the full series verdict.
+Missing or different prior evidence leaves the baseline verdict in effect.
+Unpaired results such as new tests and XPASS are listed separately.
+
+After a publishing error, check the patch and the report URL. Rerun failed
+jobs in the original run. The publisher reads back each check, skips existing
+final results and never retries a POST in place. Recovery waits for reporting
+before advancing its checkpoint.
+
+### Legacy all-stage reporting and manual pilot
+
+Before enabling all-stage writes
 
 - set `PATCHWORK_API` to a RISE service-account token;
 - set `PATCHWORK_CHECK_USERNAME` to that account's Patchwork username;

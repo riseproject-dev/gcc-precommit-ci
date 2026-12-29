@@ -112,10 +112,10 @@ jobs:
     secrets: inherit
 
   checkpoint:
-    needs: [check_last_runner, fetch_patches, init-submodules, patch_matrix]
+    needs: [check_last_runner, fetch_patches, init-submodules, patch_matrix, report-series]
     # Empty queues intentionally skip the downstream jobs. Failed or cancelled
     # processing must retain the old checkpoint so the next scan can retry it.
-    if: ${{ !cancelled() && needs.check_last_runner.result == 'success' && needs.fetch_patches.result == 'success' && needs.fetch_patches.outputs.has_more == 'false' && (needs.fetch_patches.outputs.patch_targets == '[]' || (needs.init-submodules.result == 'success' && needs.patch_matrix.result == 'success')) }}
+    if: ${{ !cancelled() && needs.check_last_runner.result == 'success' && needs.fetch_patches.result == 'success' && needs.fetch_patches.outputs.has_more == 'false' && (needs.fetch_patches.outputs.patch_targets == '[]' || (needs.init-submodules.result == 'success' && needs.patch_matrix.result == 'success' && needs.report-series.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -158,3 +158,22 @@ jobs:
       baseline_run_id: ${{ needs.init-submodules.outputs.baseline_run_id }}
       tot_hash: ${{ needs.init-submodules.outputs.tot_hash }}
     secrets: inherit
+
+  report-series:
+    needs: [fetch_patches, init-submodules, patch_matrix]
+    if: >-
+      !cancelled() && github.event_name == 'schedule' &&
+      github.repository == 'riseproject-dev/gcc-precommit-ci' &&
+      github.ref == 'refs/heads/main' &&
+      needs.init-submodules.result == 'success' && needs.patch_matrix.result != 'skipped'
+    uses: ./.github/workflows/report-series.yaml
+    secrets:
+      PATCHWORK_FINAL_TOKEN: ${{ secrets.PATCHWORK_FINAL_TOKEN }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    with:
+      patch_targets: ${{ needs.fetch_patches.outputs.patch_targets }}
+      baseline: ${{ needs.init-submodules.outputs.baseline_hash }}
+      baseline_run: ${{ needs.init-submodules.outputs.baseline_run_id }}

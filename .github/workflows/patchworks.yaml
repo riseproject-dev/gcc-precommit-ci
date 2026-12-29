@@ -175,3 +175,22 @@ jobs:
       tot_hash: ${{ needs.init-submodules.outputs.tot_hash }}
       original_patch_issue_num: ${{ inputs.original_patch_issue_num }}
     secrets: inherit
+
+  report-series:
+    needs: [fetch_patches, init-submodules, patch_matrix]
+    if: >-
+      !cancelled() && github.event_name == 'schedule' &&
+      github.repository == 'riseproject-dev/gcc-precommit-ci' &&
+      github.ref == 'refs/heads/main' &&
+      needs.init-submodules.result == 'success' && needs.patch_matrix.result != 'skipped'
+    uses: ./.github/workflows/report-series.yaml
+    secrets:
+      PATCHWORK_FINAL_TOKEN: ${{ secrets.PATCHWORK_FINAL_TOKEN }}
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    with:
+      patch_targets: ${{ needs.fetch_patches.outputs.patch_targets }}
+      baseline: ${{ needs.init-submodules.outputs.baseline_hash }}
+      baseline_run: ${{ needs.init-submodules.outputs.baseline_run_id }}
