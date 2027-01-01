@@ -47,3 +47,29 @@ jobs:
         run: >-
           python scripts/close_old_issues.py -repo "$PRECOMMIT_REPOSITORY"
           ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}
+
+  patch-retests:
+    needs: close-issues
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Index open reports for each Patchwork series prefix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/patch_retests.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patch-retests
+          path: patch-retests.json
+          retention-days: 30
+          if-no-files-found: error
