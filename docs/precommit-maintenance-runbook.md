@@ -25,11 +25,25 @@ Review the most recent `Patchworks` workflow on every on-call pass:
    For a manual replay, request a GCC revision with a valid baseline issue.
    The selector uses the newest eligible issue for that revision.
 
-Queue a GCC Patchwork patch when its own subject identifies RISC-V or its diff
-changes a RISC-V target path. Polling, staging, manual patch IDs and downtime
-recovery apply the same rule. A generic patch earlier in the same series may
-be applied as a prerequisite. Only qualifying patches receive their own build
-and Patchwork checks. Out-of-scope IDs produce an empty build queue.
+Polling, downtime recovery, PR replay and ordinary manual runs select GCC
+patches whose subject identifies RISC-V or whose diff changes a RISC-V target
+path. Earlier patches in a series can still be applied as prerequisites.
+
+## Testing a generic GCC change on RISC-V
+
+For a middle-end fix that affects RISC-V, run **Staging** on `main`, enter
+one GCC Patchwork patch ID and check `include_generic_patch`. Leave the
+timestamp blank. For example, to test the fix proposed for post-commit #473,
+run the following command.
+
+```sh
+gh workflow run staging.yaml -R riseproject-dev/gcc-precommit-ci --ref main \
+  -f patch_id=154213 -f include_generic_patch=true
+```
+
+The run applies the series through that patch and compares only that prefix
+against the usual baseline. Review the Staging issue and Actions logs on
+GitHub. Staging never posts checks to Patchwork.
 
 ## Catching up after downtime
 

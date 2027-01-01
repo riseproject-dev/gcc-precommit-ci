@@ -19,6 +19,9 @@ on:
       patch_id:
         description: 'Patch id (patch series not supported)'
         type: string
+      include_generic_patch:
+        type: boolean
+        default: false
       original_patch_issue_num:
         description: 'Issue number to link against'
         type: string
@@ -79,10 +82,14 @@ jobs:
         run: sudo apt install zip -y
 
       - name: Get timestamps and make directories
-        if: ${{ inputs.timestamp == '' }}
+        if: ${{ inputs.timestamp == '' && inputs.patch_id == '' && !inputs.include_generic_patch }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "::error::Supply a Patchwork ID or UTC timestamp."
+            exit 1
+          fi
           python ../scripts/poll_window.py
 
           cat prior_run_time_minus_15_min_rounded.txt
@@ -90,7 +97,7 @@ jobs:
           cat current_time_rounded.txt
 
       - name: Update times for workflow dispatch
-        if: ${{ inputs.timestamp != '' }}
+        if: ${{ inputs.timestamp != '' && inputs.patch_id == '' && !inputs.include_generic_patch }}
         env:
           PATCH_TIMESTAMP: ${{ inputs.timestamp }}
         run: |
@@ -105,10 +112,13 @@ jobs:
       - name: Get list of new patches
         env:
           PATCH_ID: ${{ inputs.patch_id }}
+          INCLUDE_GENERIC_PATCH: ${{ inputs.include_generic_patch }}
         run: |
           mkdir -p patch_urls
           mkdir -p patchworks_metadata
-          if [ -z "$PATCH_ID" ]; then
+          if [[ "$INCLUDE_GENERIC_PATCH" == "true" ]]; then
+            python ../scripts/manual_patch.py
+          elif [ -z "$PATCH_ID" ]; then
             python scripts/create_patches_files.py -backup $(cat prior_run_time_minus_15_min_rounded.txt) -start $(cat prior_run_time_rounded.txt) -end $(cat current_time_rounded.txt)
           elif [[ "$PATCH_ID" =~ ^[0-9]+$ ]]; then
             python scripts/create_patches_files.py -patch "$PATCH_ID"

@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       timestamp:
-        description: 'Patch Timestamp (UTC)'
-        required: true
+        description: 'UTC timestamp for a polling window (omit with a patch ID)'
+        required: false
       baseline_gcc_hash:
         description: 'Baseline hash'
         required: false
@@ -22,6 +22,10 @@ on:
       patch_id:
         description: 'Patch id'
         required: false
+      include_generic_patch:
+        description: 'Test this GCC patch outside the RISC-V filter (main only, GitHub results only)'
+        type: boolean
+        default: false
       original_patch_issue_num:
         description: 'Issue number to link against'
         required: false
@@ -63,6 +67,7 @@ jobs:
       baseline_gcc_hash: ${{ inputs.baseline_gcc_hash }}
       tip_of_tree_hash: ${{ inputs.tip_of_tree_hash }}
       patch_id: ${{ inputs.patch_id }}
+      include_generic_patch: ${{ inputs.include_generic_patch }}
       original_patch_issue_num: ${{ inputs.original_patch_issue_num }}
     secrets: inherit
 
